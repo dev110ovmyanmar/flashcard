@@ -30,6 +30,10 @@ export type ScriptAnalyzeSuccess = {
   message: string;
   script_text: string;
   translation_burmese: string;
+  question_text: string;
+  correct_answer: string;
+  correct_answer_burmese: string;
+  answer_analysis_burmese: string;
   vocabulary: ScriptVocabItem[];
   grammar: ScriptGrammarItem[];
   rawText: string;
@@ -262,6 +266,10 @@ export async function POST(request: Request) {
             : "The text was read. No vocabulary or grammar points were found.",
         script_text: scriptText,
         translation_burmese: result.payload.translation_burmese,
+        question_text: result.payload.question_text,
+        correct_answer: result.payload.correct_answer,
+        correct_answer_burmese: result.payload.correct_answer_burmese,
+        answer_analysis_burmese: result.payload.answer_analysis_burmese,
         vocabulary: result.payload.vocabulary,
         grammar: result.payload.grammar,
         rawText: result.rawText,

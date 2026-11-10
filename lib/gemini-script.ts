@@ -42,6 +42,23 @@ export const SCRIPT_RESPONSE_SCHEMA: Schema = {
       type: Type.STRING,
       description: "Full natural Burmese translation of the entire conversation / narration",
     },
+    question_text: {
+      type: Type.STRING,
+      description: "Listening comprehension question in Japanese; empty if none",
+    },
+    correct_answer: {
+      type: Type.STRING,
+      description: "Short correct answer in Japanese; empty if no question",
+    },
+    correct_answer_burmese: {
+      type: Type.STRING,
+      description: "Short correct answer in natural Burmese; empty if no question",
+    },
+    answer_analysis_burmese: {
+      type: Type.STRING,
+      description:
+        "Deep sensei-style Burmese analysis of why the answer is correct, citing dialogue clues",
+    },
     vocabulary: {
       type: Type.ARRAY,
       items: {
@@ -98,7 +115,17 @@ export const SCRIPT_RESPONSE_SCHEMA: Schema = {
     },
     page_kind: { type: Type.STRING },
   },
-  required: ["script_text", "translation_burmese", "vocabulary", "grammar", "page_kind"],
+  required: [
+    "script_text",
+    "translation_burmese",
+    "question_text",
+    "correct_answer",
+    "correct_answer_burmese",
+    "answer_analysis_burmese",
+    "vocabulary",
+    "grammar",
+    "page_kind",
+  ],
 };
 
 export type ScriptGeminiCallResult =
@@ -164,7 +191,7 @@ export async function callScriptGenerateContent(options: {
 
   if (imageBase64) {
     parts.push({
-      text: "次の画像は日本語の聴解スクリプト／学習テキストです。画像を読み取り、script_text（全文）・translation_burmese（全文ビルマ語訳）・vocabulary・grammar をすべてJSONで返してください。会話は途中で切らず、一部だけに絞らないでください。",
+      text: "次の画像は日本語の聴解スクリプト／学習テキストです。画像を読み取り、script_text（読みやすい全文）・translation_burmese（魅力的な全文ビルマ語訳）・question_text / correct_answer / correct_answer_burmese / answer_analysis_burmese（設問があれば正解分析）・vocabulary・grammar をすべてJSONで返してください。会話は途中で切らず、一部だけに絞らないでください。",
     });
     parts.push({
       inlineData: {
@@ -176,7 +203,7 @@ export async function callScriptGenerateContent(options: {
 
   if (scriptText) {
     parts.push({
-      text: `次の日本語スクリプトを分析し、script_text・translation_burmese・vocabulary・grammar をすべてJSONで返してください。script_text は入力本文を話者ラベル付きで整え、translation_burmese は会話全体の自然なビルマ語全文訳です。語彙・文法はできるだけすべて列挙し、一部だけに絞らないでください。\n\n---\n${scriptText}\n---`,
+      text: `次の日本語スクリプトを分析し、script_text・translation_burmese・question_text・correct_answer・correct_answer_burmese・answer_analysis_burmese・vocabulary・grammar をすべてJSONで返してください。script_text は話者ごとに改行した読みやすい台本にし、translation_burmese は会話全体の自然で読みたくなるビルマ語全文訳です。設問があれば正解と根拠を answer_analysis_burmese で深く解説し、なければそれらの欄は空文字にしてください。語彙・文法はできるだけすべて列挙し、一部だけに絞らないでください。\n\n---\n${scriptText}\n---`,
     });
   }
 
@@ -216,6 +243,10 @@ export async function callScriptGenerateContent(options: {
       payload: {
         script_text: parsed.script_text,
         translation_burmese: parsed.translation_burmese,
+        question_text: parsed.question_text,
+        correct_answer: parsed.correct_answer,
+        correct_answer_burmese: parsed.correct_answer_burmese,
+        answer_analysis_burmese: parsed.answer_analysis_burmese,
         vocabulary: parsed.vocabulary,
         grammar: parsed.grammar,
         ...(pageKind ? { page_kind: pageKind } : {}),
@@ -238,19 +269,31 @@ export async function callScriptGenerateContent(options: {
 export function payloadFromScriptGemini(payload: unknown): {
   script_text: string;
   translation_burmese: string;
+  question_text: string;
+  correct_answer: string;
+  correct_answer_burmese: string;
+  answer_analysis_burmese: string;
   vocabulary: ScriptVocabItem[];
   grammar: ScriptGrammarItem[];
   rawText: string;
   error?: string;
 } {
+  const empty = {
+    script_text: "",
+    translation_burmese: "",
+    question_text: "",
+    correct_answer: "",
+    correct_answer_burmese: "",
+    answer_analysis_burmese: "",
+    vocabulary: [] as ScriptVocabItem[],
+    grammar: [] as ScriptGrammarItem[],
+  };
+
   if (typeof payload === "string") {
     const parsed = parseModelJson(payload);
     if (!parsed) {
       return {
-        script_text: "",
-        translation_burmese: "",
-        vocabulary: [],
-        grammar: [],
+        ...empty,
         rawText: payload,
         error: "Gemini returned JSON that could not be parsed.",
       };
@@ -258,6 +301,10 @@ export function payloadFromScriptGemini(payload: unknown): {
     return {
       script_text: parsed.script_text,
       translation_burmese: parsed.translation_burmese,
+      question_text: parsed.question_text,
+      correct_answer: parsed.correct_answer,
+      correct_answer_burmese: parsed.correct_answer_burmese,
+      answer_analysis_burmese: parsed.answer_analysis_burmese,
       vocabulary: parsed.vocabulary,
       grammar: parsed.grammar,
       rawText: payload,
@@ -266,20 +313,14 @@ export function payloadFromScriptGemini(payload: unknown): {
 
   if (!isRecord(payload)) {
     return {
-      script_text: "",
-      translation_burmese: "",
-      vocabulary: [],
-      grammar: [],
+      ...empty,
       rawText: "",
       error: "Gemini returned an empty response.",
     };
   }
   if (isRecord(payload.error) && typeof payload.error.message === "string") {
     return {
-      script_text: "",
-      translation_burmese: "",
-      vocabulary: [],
-      grammar: [],
+      ...empty,
       rawText: "",
       error: payload.error.message,
     };
@@ -290,6 +331,10 @@ export function payloadFromScriptGemini(payload: unknown): {
     return {
       script_text: normalizedObject.script_text,
       translation_burmese: normalizedObject.translation_burmese,
+      question_text: normalizedObject.question_text,
+      correct_answer: normalizedObject.correct_answer,
+      correct_answer_burmese: normalizedObject.correct_answer_burmese,
+      answer_analysis_burmese: normalizedObject.answer_analysis_burmese,
       vocabulary: normalizedObject.vocabulary,
       grammar: normalizedObject.grammar,
       rawText: safeJson(payload),
@@ -299,10 +344,7 @@ export function payloadFromScriptGemini(payload: unknown): {
   const text = extractText(payload);
   if (!text) {
     return {
-      script_text: "",
-      translation_burmese: "",
-      vocabulary: [],
-      grammar: [],
+      ...empty,
       rawText: "",
       error: "Gemini returned no text for this script.",
     };
@@ -311,10 +353,7 @@ export function payloadFromScriptGemini(payload: unknown): {
   const parsed = parseModelJson(text);
   if (!parsed) {
     return {
-      script_text: "",
-      translation_burmese: "",
-      vocabulary: [],
-      grammar: [],
+      ...empty,
       rawText: text,
       error: "Gemini returned JSON that could not be parsed.",
     };
@@ -323,6 +362,10 @@ export function payloadFromScriptGemini(payload: unknown): {
   return {
     script_text: parsed.script_text,
     translation_burmese: parsed.translation_burmese,
+    question_text: parsed.question_text,
+    correct_answer: parsed.correct_answer,
+    correct_answer_burmese: parsed.correct_answer_burmese,
+    answer_analysis_burmese: parsed.answer_analysis_burmese,
     vocabulary: parsed.vocabulary,
     grammar: parsed.grammar,
     rawText: text,
@@ -359,6 +402,10 @@ function extractScriptPageKind(
   parsed: {
     script_text: string;
     translation_burmese: string;
+    question_text: string;
+    correct_answer: string;
+    correct_answer_burmese: string;
+    answer_analysis_burmese: string;
     vocabulary: ScriptVocabItem[];
     grammar: ScriptGrammarItem[];
   },
@@ -398,15 +445,54 @@ function normalizeScriptValue(value: unknown): ScriptAnalyzePayload | null {
         record?.conversation_burmese,
     ),
   );
+  const question_text = asString(
+    record?.question_text ?? record?.questionText ?? record?.question,
+  );
+  const correct_answer = asString(
+    record?.correct_answer ?? record?.correctAnswer ?? record?.answer,
+  );
+  const correct_answer_burmese = stripForeignGlosses(
+    asString(
+      record?.correct_answer_burmese ??
+        record?.correctAnswerBurmese ??
+        record?.answer_burmese,
+    ),
+  );
+  const answer_analysis_burmese = stripForeignGlosses(
+    asString(
+      record?.answer_analysis_burmese ??
+        record?.answerAnalysisBurmese ??
+        record?.analysis_burmese ??
+        record?.answer_reason_burmese,
+    ),
+  );
   const page_kindRaw = record?.page_kind ?? record?.pageKind;
   const page_kind =
     typeof page_kindRaw === "string"
       ? (page_kindRaw as ScriptAnalyzePayload["page_kind"])
       : undefined;
 
-  if (!vocabList && !grammarList && !script_text && !translation_burmese) {
+  if (
+    !vocabList &&
+    !grammarList &&
+    !script_text &&
+    !translation_burmese &&
+    !question_text &&
+    !correct_answer &&
+    !answer_analysis_burmese
+  ) {
     if (page_kind) {
-      return { script_text: "", translation_burmese: "", vocabulary: [], grammar: [], page_kind };
+      return {
+        script_text: "",
+        translation_burmese: "",
+        question_text: "",
+        correct_answer: "",
+        correct_answer_burmese: "",
+        answer_analysis_burmese: "",
+        vocabulary: [],
+        grammar: [],
+        page_kind,
+      };
     }
     return null;
   }
@@ -426,6 +512,10 @@ function normalizeScriptValue(value: unknown): ScriptAnalyzePayload | null {
   return {
     script_text,
     translation_burmese,
+    question_text,
+    correct_answer,
+    correct_answer_burmese,
+    answer_analysis_burmese,
     vocabulary,
     grammar,
     ...(page_kind ? { page_kind } : {}),

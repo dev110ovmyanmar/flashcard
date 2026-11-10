@@ -8,8 +8,13 @@ import {
 } from "./gemini-script";
 
 const SAMPLE = {
-  script_text: "男：忘《わす》れてしまった。\n女：大丈夫《だいじょうぶ》ですよ。",
+  script_text: "男：忘《わす》れてしまった。\n女：大丈夫《だいじょうぶ》ですよ。\n\n男の人はまずどうしますか。",
   translation_burmese: "ယောက်ျား: မေ့သွားမိသည်။\nမိန်းမ: အဆင်ပြေပါတယ်။",
+  question_text: "男の人はまずどうしますか。",
+  correct_answer: "謝る",
+  correct_answer_burmese: "တောင်းပန်မည်",
+  answer_analysis_burmese:
+    "မေးခွန်းက အရင်ဆုံး လုပ်မည့်အရာကို မေးသည်။\n\nစကားပြောအရ ယောက်ျားက မေ့သွားမိသည်ဟု ဝန်ခံထားသဖြင့် ပထမ လုပ်ရမည့်အရာမှာ တောင်းပန်ခြင်းဖြစ်သည်။",
   vocabulary: [
     {
       word: "打ち合わせ",
@@ -48,6 +53,10 @@ test("parses structured script JSON", () => {
   const parsed = payloadFromScriptGemini(JSON.stringify(SAMPLE));
   assert.equal(parsed.script_text.includes("忘"), true);
   assert.match(parsed.translation_burmese, /မေ့သွားမိသည်/);
+  assert.equal(parsed.question_text, "男の人はまずどうしますか。");
+  assert.equal(parsed.correct_answer, "謝る");
+  assert.match(parsed.correct_answer_burmese, /တောင်းပန်မည်/);
+  assert.match(parsed.answer_analysis_burmese, /အရင်ဆုံး/);
   assert.equal(parsed.vocabulary.length, 1);
   assert.equal(parsed.vocabulary[0]?.word, "打ち合わせ");
   assert.equal(parsed.grammar.length, 1);
@@ -71,6 +80,10 @@ test("defaults missing script_text and translation_burmese", () => {
   });
   assert.equal(parsed.script_text, "");
   assert.equal(parsed.translation_burmese, "");
+  assert.equal(parsed.question_text, "");
+  assert.equal(parsed.correct_answer, "");
+  assert.equal(parsed.correct_answer_burmese, "");
+  assert.equal(parsed.answer_analysis_burmese, "");
   assert.equal(parsed.vocabulary[0]?.word, "順調");
 });
 

@@ -7,6 +7,10 @@ export type ScriptAnalyzeSuccess = {
   message: string;
   script_text: string;
   translation_burmese: string;
+  question_text: string;
+  correct_answer: string;
+  correct_answer_burmese: string;
+  answer_analysis_burmese: string;
   vocabulary: ScriptVocabItem[];
   grammar: ScriptGrammarItem[];
   rawText: string;
@@ -29,9 +33,21 @@ function isSuccess(value: unknown): value is ScriptAnalyzeSuccess {
 }
 
 function withScriptFields(
-  data: Omit<ScriptAnalyzeSuccess, "script_text" | "translation_burmese"> & {
+  data: Omit<
+    ScriptAnalyzeSuccess,
+    | "script_text"
+    | "translation_burmese"
+    | "question_text"
+    | "correct_answer"
+    | "correct_answer_burmese"
+    | "answer_analysis_burmese"
+  > & {
     script_text?: unknown;
     translation_burmese?: unknown;
+    question_text?: unknown;
+    correct_answer?: unknown;
+    correct_answer_burmese?: unknown;
+    answer_analysis_burmese?: unknown;
   },
 ): ScriptAnalyzeSuccess {
   return {
@@ -39,6 +55,12 @@ function withScriptFields(
     script_text: typeof data.script_text === "string" ? data.script_text : "",
     translation_burmese:
       typeof data.translation_burmese === "string" ? data.translation_burmese : "",
+    question_text: typeof data.question_text === "string" ? data.question_text : "",
+    correct_answer: typeof data.correct_answer === "string" ? data.correct_answer : "",
+    correct_answer_burmese:
+      typeof data.correct_answer_burmese === "string" ? data.correct_answer_burmese : "",
+    answer_analysis_burmese:
+      typeof data.answer_analysis_burmese === "string" ? data.answer_analysis_burmese : "",
   };
 }
 

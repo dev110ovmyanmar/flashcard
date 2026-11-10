@@ -71,6 +71,10 @@ export function ScriptAnalyzer() {
   const [error, setError] = useState<string | null>(null);
   const [extractedScript, setExtractedScript] = useState("");
   const [translationBurmese, setTranslationBurmese] = useState("");
+  const [questionText, setQuestionText] = useState("");
+  const [correctAnswer, setCorrectAnswer] = useState("");
+  const [correctAnswerBurmese, setCorrectAnswerBurmese] = useState("");
+  const [answerAnalysisBurmese, setAnswerAnalysisBurmese] = useState("");
   const [vocabulary, setVocabulary] = useState<ScriptVocabItem[]>([]);
   const [grammar, setGrammar] = useState<ScriptGrammarItem[]>([]);
   const [tab, setTab] = useState<ResultTab>("vocabulary");
@@ -83,6 +87,10 @@ export function ScriptAnalyzer() {
   function clearResults() {
     setExtractedScript("");
     setTranslationBurmese("");
+    setQuestionText("");
+    setCorrectAnswer("");
+    setCorrectAnswerBurmese("");
+    setAnswerAnalysisBurmese("");
     setVocabulary([]);
     setGrammar([]);
   }
@@ -151,6 +159,10 @@ export function ScriptAnalyzer() {
       if (controller.signal.aborted) return;
       setExtractedScript(result.script_text.trim() || (usingText ? trimmed : ""));
       setTranslationBurmese(result.translation_burmese);
+      setQuestionText(result.question_text);
+      setCorrectAnswer(result.correct_answer);
+      setCorrectAnswerBurmese(result.correct_answer_burmese);
+      setAnswerAnalysisBurmese(result.answer_analysis_burmese);
       setVocabulary(result.vocabulary);
       setGrammar(result.grammar);
       setTab(result.vocabulary.length > 0 || result.grammar.length === 0 ? "vocabulary" : "grammar");
@@ -224,6 +236,9 @@ export function ScriptAnalyzer() {
   const hasResults =
     extractedScript.length > 0 ||
     translationBurmese.length > 0 ||
+    questionText.length > 0 ||
+    correctAnswer.length > 0 ||
+    answerAnalysisBurmese.length > 0 ||
     vocabulary.length > 0 ||
     grammar.length > 0;
   const showInput = !hasResults;
@@ -357,6 +372,10 @@ export function ScriptAnalyzer() {
             <ScriptContentCard
               scriptText={extractedScript}
               translationBurmese={translationBurmese}
+              questionText={questionText}
+              correctAnswer={correctAnswer}
+              correctAnswerBurmese={correctAnswerBurmese}
+              answerAnalysisBurmese={answerAnalysisBurmese}
             />
 
             <div
