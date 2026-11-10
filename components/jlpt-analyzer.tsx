@@ -1,56 +1,68 @@
 "use client";
 
-import { BookmarkPlus, Camera, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { BookmarkPlus, Library, Loader2, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import type { AnalyzerInputMode } from "@/components/analyzer-input-mode";
+import { AnalyzerInputPanel } from "@/components/analyzer-input-panel";
+import { AnalysisSkeleton } from "@/components/analysis-skeleton";
+import { AnalyzerPageHeader } from "@/components/analyzer-page-header";
+import { GoiDrawer } from "@/components/goi-drawer";
 import { JlptQuestionCard } from "@/components/jlpt-question-card";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { useDecks } from "@/hooks/use-decks";
-import { fetchJlptAnalyzeStatus, requestJlptAnalyze } from "@/lib/client-jlpt";
+import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
+import { requestJlptAnalyze, requestJlptAnalyzeText } from "@/lib/client-jlpt";
 import { createDeck } from "@/lib/decks";
 import { datedDeckName } from "@/lib/format";
 import { jlptQuestionsToVocabRows } from "@/lib/jlpt-to-goi";
 import { fileToJpegBase64ForJlpt } from "@/lib/prepare-image";
 import type { JlptQuestion } from "@/src/constants/jlptPrompt";
+import { UI } from "@/src/constants/uiCopy";
 
 type PreparedJlptImage = { base64: string; previewUrl: string };
 
-const PAGE_TITLE = "Japanese Vocabulary Analyzer";
+const PAGE_TITLE = UI.page.vocab;
+const MAX_TEXT_CHARS = 28_000;
 
-const btnAnalyze =
-  "h-11 min-w-[7.5rem] flex-1 gap-2 rounded-xl px-5 text-sm font-medium border border-primary/25 bg-primary text-primary-foreground shadow-none transition-colors duration-200 hover:bg-primary/90 disabled:opacity-50 dark:border-primary/40 dark:hover:bg-primary/85 sm:flex-none [&_svg:not([class*='size-'])]:size-4";
-const btnUtility =
-  "h-9 gap-1.5 rounded-lg px-3 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:bg-muted/60 hover:text-foreground dark:hover:bg-white/[0.06] [&_svg:not([class*='size-'])]:size-3.5";
-const btnUtilityOutline =
-  "h-9 gap-1.5 rounded-lg border border-border/70 bg-transparent px-3 text-xs font-medium text-muted-foreground shadow-none transition-colors duration-200 hover:border-border hover:bg-muted/40 hover:text-foreground dark:border-white/10 dark:hover:bg-white/[0.05] [&_svg:not([class*='size-'])]:size-3.5";
-const btnSave =
-  "h-11 w-full gap-2 rounded-xl border border-primary/25 bg-primary px-4 text-sm font-medium text-primary-foreground shadow-none transition-colors duration-200 hover:bg-primary/90 sm:w-auto dark:border-primary/40 [&_svg:not([class*='size-'])]:size-4";
+const btnSaveIcon =
+  [
+    "inline-flex size-10 shrink-0 items-center justify-center rounded-xl",
+    "border border-border/70 bg-card text-foreground shadow-xs",
+    "transition-all duration-200",
+    "hover:bg-muted/70 hover:text-foreground",
+    "active:scale-[0.96]",
+    "disabled:pointer-events-none disabled:opacity-40",
+    "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45",
+    "[&_svg:not([class*='size-'])]:size-4",
+  ].join(" ");
+
+const btnViewGoi =
+  [
+    "inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3",
+    "border border-border/70 bg-card text-xs font-medium text-foreground shadow-xs",
+    "transition-all duration-200",
+    "hover:bg-muted/70 active:scale-[0.98]",
+    "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/45",
+    "[&_svg:not([class*='size-'])]:size-3.5",
+  ].join(" ");
 
 export function JlptAnalyzer() {
-  const router = useRouter();
-  const { addDeck, ready } = useDecks();
+  const { addDeck, decks, ready } = useDecks();
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const [inputMode, setInputMode] = useState<AnalyzerInputMode>("image");
   const [dragging, setDragging] = useState(false);
   const [prepared, setPrepared] = useState<PreparedJlptImage | null>(null);
+  const [textInput, setTextInput] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [goiOpen, setGoiOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [questions, setQuestions] = useState<JlptQuestion[]>([]);
-  const [geminiReady, setGeminiReady] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchJlptAnalyzeStatus(controller.signal)
-      .then(setGeminiReady)
-      .catch(() => setGeminiReady(false));
-    return () => controller.abort();
-  }, []);
+  const geminiReady = useGeminiStatus();
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -60,6 +72,8 @@ export function JlptAnalyzer() {
     if (!next) return;
     setError(null);
     setQuestions([]);
+    setTextInput("");
+    setInputMode("image");
     try {
       const nextPrepared = await fileToJpegBase64ForJlpt(next);
       setPrepared(nextPrepared);
@@ -69,26 +83,54 @@ export function JlptAnalyzer() {
     }
   }
 
+  function switchMode(next: AnalyzerInputMode) {
+    if (next === inputMode) return;
+    abortRef.current?.abort();
+    setAnalyzing(false);
+    setError(null);
+    setQuestions([]);
+    setDragging(false);
+    if (next === "image") {
+      setTextInput("");
+    } else {
+      setPrepared(null);
+    }
+    setInputMode(next);
+  }
+
   function clearSelection() {
     abortRef.current?.abort();
     setPrepared(null);
+    setTextInput("");
     setAnalyzing(false);
     setError(null);
     setQuestions([]);
     setDragging(false);
   }
 
+  function startNewAnalysis() {
+    clearSelection();
+  }
+
   async function analyze() {
-    if (!prepared || analyzing) return;
+    const trimmed = textInput.trim();
+    const usingText = inputMode === "text";
+    if (usingText ? !trimmed : !prepared) return;
+    if (analyzing) return;
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setError(null);
+    setQuestions([]);
     setAnalyzing(true);
     try {
-      const result = await requestJlptAnalyze(prepared.base64, "image/jpeg", controller.signal);
+      const result = usingText
+        ? await requestJlptAnalyzeText(trimmed, controller.signal)
+        : await requestJlptAnalyze(prepared!.base64, "image/jpeg", controller.signal);
       if (controller.signal.aborted) return;
       setQuestions(result.questions);
+      if (result.source === "cache") toast.message(UI.results.cacheLoaded);
     } catch (caught) {
       if (controller.signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) return;
       setQuestions([]);
@@ -113,137 +155,66 @@ export function JlptAnalyzer() {
         source: "jlpt",
       });
       addDeck(deck);
-      toast.success(`Saved ${rows.length} card${rows.length === 1 ? "" : "s"} to Goi`);
-      router.push(`/?deck=${encodeURIComponent(deck.id)}`);
+      toast.success(`Saved ${rows.length} flashcard${rows.length === 1 ? "" : "s"}`);
     } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "Couldn't save to Goi.");
+      toast.error(caught instanceof Error ? caught.message : "Couldn't save flashcards.");
     } finally {
       setSaving(false);
     }
   }
 
-  return (
-    <div className="min-h-full">
-      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
-        <div className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <Link
-              href="/"
-              className="inline-flex h-11 shrink-0 items-center rounded-xl px-3 text-sm font-medium text-muted-foreground transition-all duration-200 hover:bg-muted/60 hover:text-foreground sm:h-9"
-            >
-              ← Decks
-            </Link>
-            <p className="truncate text-sm font-medium">{PAGE_TITLE}</p>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+  const hasResults = questions.length > 0;
+  const showInput = !hasResults;
+  const canAnalyze = inputMode === "text" ? textInput.trim().length > 0 : Boolean(prepared);
 
-      <main className="mx-auto w-full max-w-3xl px-3 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-12">
-        {geminiReady === false ? (
-          <p className="mb-4 rounded-xl border border-primary/25 bg-primary/10 px-3 py-3 text-sm leading-6 sm:mb-5 sm:px-4">
-            No Gemini API key is set. Add <code className="text-xs">GEMINI_API_KEY</code> to{" "}
-            <code className="text-xs">.env.local</code>, then restart the dev server.
-          </p>
+  return (
+    <div className="flex min-h-full flex-col">
+      <AnalyzerPageHeader title={PAGE_TITLE} />
+
+      <main className="mx-auto w-full max-w-4xl space-y-4 px-4 pt-5 pb-6 sm:space-y-5 sm:px-6 sm:pt-7 sm:pb-8">
+        <GeminiKeyNotice />
+
+        {showInput ? (
+          <AnalyzerInputPanel
+            mode={inputMode}
+            onModeChange={switchMode}
+            analyzing={analyzing}
+            canAnalyze={canAnalyze}
+            geminiReady={geminiReady === true}
+            dragging={dragging}
+            prepared={prepared}
+            textInput={textInput}
+            maxTextChars={MAX_TEXT_CHARS}
+            imageHint={UI.hints.vocabImage}
+            imageAlt={UI.hints.vocabImageAlt}
+            textTitle={UI.hints.vocabTextTitle}
+            textHint={UI.hints.vocabTextHint}
+            textPlaceholder={"問題4\n1 彼の話はあまりにも_____ので、誰も信じなかった。\n1 現実的　2 非現実的　3 積極的　4 消極的"}
+            textareaId="jlpt-text-input"
+            onTextChange={(value) => {
+              setTextInput(value);
+              setPrepared(null);
+              setError(null);
+              setQuestions([]);
+            }}
+            onPickFile={() => fileRef.current?.click()}
+            onPickCamera={() => cameraRef.current?.click()}
+            onClear={clearSelection}
+            onAnalyze={() => void analyze()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              void takeFile(event.dataTransfer.files?.[0] ?? null);
+            }}
+          />
         ) : null}
 
-        <section className="w-full">
-          <div
-            className={[
-              "w-full overflow-hidden rounded-2xl border transition-colors duration-200",
-              dragging
-                ? "border-primary/50 bg-primary/[0.08]"
-                : "border-border/70 bg-card dark:border-white/10 dark:bg-card",
-            ].join(" ")}
-          >
-            <div
-              className={[
-                "px-4 py-6 text-center transition-colors duration-200 sm:px-6 sm:py-8",
-                prepared
-                  ? "bg-muted/25 dark:bg-white/[0.03]"
-                  : "border-b border-dashed border-border/60 dark:border-white/10",
-              ].join(" ")}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragging(false);
-                void takeFile(event.dataTransfer.files?.[0] ?? null);
-              }}
-            >
-              {prepared ? (
-                // Local preview of a compressed photo the user just chose.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={prepared.previewUrl}
-                  alt="Selected exam page"
-                  className="mx-auto max-h-48 w-full rounded-xl object-contain sm:max-h-64"
-                />
-              ) : (
-                <>
-                  <div className="mx-auto grid size-12 place-items-center rounded-xl border border-border/60 bg-background text-primary dark:border-white/10 dark:bg-white/[0.04]">
-                    <ImagePlus className="size-5" />
-                  </div>
-                  <p className="mt-3.5 text-sm font-medium tracking-tight text-foreground">
-                    Drop an image here
-                  </p>
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-3 border-t border-border/60 px-3 py-3 dark:border-white/10 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4 sm:py-3.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={btnUtilityOutline}
-                  disabled={analyzing}
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <ImagePlus />
-                  Choose photo
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={btnUtilityOutline}
-                  disabled={analyzing}
-                  onClick={() => cameraRef.current?.click()}
-                >
-                  <Camera />
-                  Camera
-                </Button>
-                {prepared ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className={btnUtility}
-                    disabled={analyzing}
-                    onClick={clearSelection}
-                  >
-                    <X />
-                    Clear
-                  </Button>
-                ) : null}
-              </div>
-
-              <Button
-                type="button"
-                className={btnAnalyze}
-                disabled={!prepared || analyzing || geminiReady === false}
-                onClick={() => void analyze()}
-              >
-                {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                {analyzing ? "Analyzing…" : "Analyze"}
-              </Button>
-            </div>
-          </div>
-
-          {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
-        </section>
+        {error ? <p className="text-sm leading-6 text-destructive">{error}</p> : null}
 
         <input
           ref={fileRef}
@@ -267,20 +238,54 @@ export function JlptAnalyzer() {
           }}
         />
 
-        {questions.length > 0 ? (
-          <section className="mt-6 w-full space-y-4 sm:mt-8">
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                className={btnSave}
-                disabled={!ready || saving}
-                onClick={saveToGoi}
-              >
-                {saving ? <Loader2 className="animate-spin" /> : <BookmarkPlus />}
-                Save to Goi
-              </Button>
+        {analyzing && !hasResults ? (
+          <AnalysisSkeleton label={UI.hints.vocabLoading} cards={3} />
+        ) : null}
+
+        {hasResults ? (
+          <section className="space-y-3 sm:space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+                  {UI.results.results}
+                </p>
+                <h2 className="mt-0.5 text-base font-semibold tracking-tight text-foreground">
+                  {UI.results.questions(questions.length)}
+                </h2>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+                  onClick={startNewAnalysis}
+                >
+                  <Plus className="size-3.5" aria-hidden />{UI.results.new}</Button>
+                <button
+                  type="button"
+                  className={btnViewGoi}
+                  onClick={() => setGoiOpen(true)}
+                  aria-label="View saved Goi flashcards"
+                  title="View saved Goi"
+                >
+                  <Library aria-hidden />
+                  <span>View Goi</span>
+                </button>
+                <button
+                  type="button"
+                  className={btnSaveIcon}
+                  disabled={!ready || saving}
+                  onClick={saveToGoi}
+                  aria-label={saving ? "Saving flashcards" : "Save to flashcard"}
+                  title="Save to flashcard"
+                >
+                  {saving ? <Loader2 className="animate-spin" aria-hidden /> : <BookmarkPlus aria-hidden />}
+                </button>
+              </div>
             </div>
-            <div className="grid w-full gap-3 sm:gap-5">
+
+            <div className="grid gap-3">
               {questions.map((question) => (
                 <JlptQuestionCard
                   key={`${question.mondai_type}-${question.question_number}-${question.japanese_sentence}`}
@@ -291,6 +296,8 @@ export function JlptAnalyzer() {
           </section>
         ) : null}
       </main>
+
+      <GoiDrawer open={goiOpen} onOpenChange={setGoiOpen} decks={decks} />
     </div>
   );
 }

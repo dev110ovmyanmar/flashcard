@@ -1,10 +1,15 @@
 import {
-  JLPT_N2_SYSTEM_PROMPT,
+  JLPT_MONDAI_BATCHES,
+  jlptSystemPrompt,
   type JlptAnalyzePayload,
+  type JlptFuriganaToken,
   type JlptMondaiType,
   type JlptOptionRow,
   type JlptQuestion,
 } from "@/src/constants/jlptPrompt";
+import { stripForeignGlosses } from "@/lib/clean-burmese";
+import { splitIncorrectReasonBody } from "@/lib/grammar-format";
+import { primaryMeaning } from "@/lib/jlpt-to-goi";
 
 /** Primary model for JLPT vision analysis — Flash-Lite for lowest latency. */
 export const JLPT_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -16,7 +21,18 @@ export const JLPT_GEMINI_FALLBACK_MODELS = [
   "gemini-3.5-flash",
 ] as const;
 
-const REQUEST_TIMEOUT_MS = 35_000;
+/** Enough headroom for a full Mondai 1–6 page of short Burmese explanations. */
+export const JLPT_MAX_OUTPUT_TOKENS = 65_536;
+
+/** Cap for pasted Mondai text (characters). */
+export const JLPT_MAX_TEXT_CHARS = 28_000;
+
+const REQUEST_TIMEOUT_MS = 90_000;
+
+/** Normalize pasted vocabulary / Mondai text for analysis. */
+export function normalizeJlptTextInput(raw: string): string {
+  return raw.replace(/\r\n/g, "\n").replace(/\u0000/g, "").trim().slice(0, JLPT_MAX_TEXT_CHARS);
+}
 
 /** REST responseSchema for generateContent JSON mode. */
 const JLPT_RESPONSE_SCHEMA = {
@@ -30,8 +46,24 @@ const JLPT_RESPONSE_SCHEMA = {
           mondai_type: { type: "INTEGER" },
           question_number: { type: "INTEGER" },
           japanese_sentence: { type: "STRING" },
+          furigana_tokens: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                surface: { type: "STRING" },
+                reading: { type: "STRING" },
+              },
+              required: ["surface", "reading"],
+            },
+          },
           target_word: { type: "STRING" },
           reading: { type: "STRING" },
+          meaning_burmese: {
+            type: "STRING",
+            description:
+              "Short dictionary gloss of target_word only (1–3 Burmese words, ≤25 chars). Never repeat the Japanese headword. Never a full sentence translation.",
+          },
           correct_option: { type: "STRING" },
           options_table: {
             type: "ARRAY",
@@ -40,9 +72,45 @@ const JLPT_RESPONSE_SCHEMA = {
               properties: {
                 option: { type: "STRING" },
                 japanese: { type: "STRING" },
-                meaning_burmese: { type: "STRING" },
+                reading: { type: "STRING" },
+                meaning_burmese: {
+                  type: "STRING",
+                  description:
+                    "Natural Burmese meaning of this option for the 意味 table. May include multiple senses. Not the short header gloss.",
+                },
+                usage_burmese: {
+                  type: "STRING",
+                  description:
+                    "Typical usage / collocation scene in Burmese only. Do not embed Japanese example sentences.",
+                },
+                example_sentence: {
+                  type: "STRING",
+                  description:
+                    "Short Japanese example using this option (required for Mondai 3–5). Empty for Mondai 6. Use 漢字《ひらがな》.",
+                },
+                example_burmese: {
+                  type: "STRING",
+                  description:
+                    "Natural Burmese translation of example_sentence. Empty when example_sentence is empty.",
+                },
+                sentence_burmese: {
+                  type: "STRING",
+                  description:
+                    "Full Burmese translation/explanation of japanese when it is a complete sentence (required for Mondai 6 usage examples). Empty otherwise.",
+                },
+                why_wrong_burmese: { type: "STRING" },
               },
-              required: ["option", "japanese", "meaning_burmese"],
+              required: [
+                "option",
+                "japanese",
+                "reading",
+                "meaning_burmese",
+                "usage_burmese",
+                "example_sentence",
+                "example_burmese",
+                "sentence_burmese",
+                "why_wrong_burmese",
+              ],
             },
           },
           explanation_burmese: { type: "STRING" },
@@ -52,8 +120,10 @@ const JLPT_RESPONSE_SCHEMA = {
           "mondai_type",
           "question_number",
           "japanese_sentence",
+          "furigana_tokens",
           "target_word",
           "reading",
+          "meaning_burmese",
           "correct_option",
           "options_table",
           "explanation_burmese",
@@ -66,7 +136,15 @@ const JLPT_RESPONSE_SCHEMA = {
 } as const;
 
 export type JlptGeminiCallResult =
-  | { ok: true; payload: unknown; rawText: string; model: string }
+  | {
+      ok: true;
+      payload: unknown;
+      rawText: string;
+      model: string;
+      questions: JlptQuestion[];
+      finishReason?: string;
+      truncated: boolean;
+    }
   | { ok: false; error: string; model: string; kind: "auth" | "billing" | "timeout" | "network" | "http" | "parse" };
 
 export function jlptGeminiModelName(value: string | undefined): string {
@@ -113,15 +191,35 @@ export function buildGenerateContentUrl(model: string, apiKey: string): string {
   return `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
 }
 
-/** REST body: prompt text + inline_data image (snake_case MIME fields). */
+type JlptContentPart =
+  | { text: string }
+  | { inline_data: { mime_type: string; data: string } };
+
+/** REST body: system prompt + image and/or pasted text (snake_case MIME fields). */
 export function buildJlptGenerateContentBody(
   imageBase64: string,
   mimeType: string,
-  options?: { structured?: boolean },
+  options?: { structured?: boolean; mondaiTypes?: readonly JlptMondaiType[]; textInput?: string },
 ) {
   const structured = options?.structured !== false;
-  const data = cleanImageBase64(imageBase64);
-  const normalizedMime = normalizeImageMimeType(mimeType);
+  const prompt = jlptSystemPrompt(options?.mondaiTypes);
+  const textInput = options?.textInput ? normalizeJlptTextInput(options.textInput) : "";
+  const parts: JlptContentPart[] = [{ text: prompt }];
+
+  if (textInput) {
+    parts.push({
+      text: `次のテキストはJLPT語彙問題（問題1〜問題6）です。画像ではなくテキストとして読み取り、指定のJSONに構造化してください。\n\n---\n${textInput}\n---`,
+    });
+  } else {
+    const data = cleanImageBase64(imageBase64);
+    const normalizedMime = normalizeImageMimeType(mimeType);
+    parts.push({
+      inline_data: {
+        mime_type: normalizedMime,
+        data,
+      },
+    });
+  }
 
   // Only send fields supported by generateContent for Flash models.
   // Do not include thinking / thinkingConfig — it 400s on flash-lite / 3.8-flash.
@@ -129,20 +227,12 @@ export function buildJlptGenerateContentBody(
     contents: [
       {
         role: "user",
-        parts: [
-          { text: JLPT_N2_SYSTEM_PROMPT },
-          {
-            inline_data: {
-              mime_type: normalizedMime,
-              data,
-            },
-          },
-        ],
+        parts,
       },
     ],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 4096,
+      maxOutputTokens: JLPT_MAX_OUTPUT_TOKENS,
       responseMimeType: "application/json",
       ...(structured ? { responseSchema: JLPT_RESPONSE_SCHEMA } : {}),
     },
@@ -154,7 +244,7 @@ export function buildJlptImageParts(imageBase64: string, mimeType: string) {
   const data = cleanImageBase64(imageBase64);
   const normalizedMime = normalizeImageMimeType(mimeType);
   return [
-    { text: JLPT_N2_SYSTEM_PROMPT },
+    { text: jlptSystemPrompt() },
     {
       inlineData: {
         mimeType: normalizedMime,
@@ -167,18 +257,145 @@ export function buildJlptImageParts(imageBase64: string, mimeType: string) {
 export async function callJlptGenerateContent(options: {
   apiKey: string;
   model: string;
-  imageBase64: string;
-  mimeType: string;
+  imageBase64?: string;
+  mimeType?: string;
+  textInput?: string;
   structured?: boolean;
+  mondaiTypes?: readonly JlptMondaiType[];
 }): Promise<JlptGeminiCallResult> {
-  const { apiKey, model, imageBase64, mimeType, structured = true } = options;
+  const { apiKey, model, imageBase64 = "", mimeType = "image/jpeg", textInput, structured = true, mondaiTypes } =
+    options;
   return postJlptGenerateContent({
     apiKey,
     model,
     imageBase64,
     mimeType,
+    textInput,
     structured,
+    mondaiTypes,
   });
+}
+
+/**
+ * Full-page analysis with automatic Mondai batch continuation when the first
+ * response is truncated (MAX_TOKENS) or only partially parseable.
+ */
+export async function analyzeJlptExamPaper(options: {
+  apiKey: string;
+  model: string;
+  imageBase64?: string;
+  mimeType?: string;
+  textInput?: string;
+}): Promise<JlptGeminiCallResult> {
+  const { apiKey, model, imageBase64 = "", mimeType = "image/jpeg", textInput } = options;
+
+  const first = await callJlptGenerateContent({
+    apiKey,
+    model,
+    imageBase64,
+    mimeType,
+    textInput,
+    structured: true,
+  });
+
+  if (!first.ok) {
+    if (first.kind === "parse" || isStructuredOutputError(first.error)) {
+      const loose = await callJlptGenerateContent({
+        apiKey,
+        model,
+        imageBase64,
+        mimeType,
+        textInput,
+        structured: false,
+      });
+      if (!loose.ok) return first;
+      return completeJlptIfNeeded({ apiKey, model, imageBase64, mimeType, textInput, seed: loose });
+    }
+    return first;
+  }
+
+  return completeJlptIfNeeded({ apiKey, model, imageBase64, mimeType, textInput, seed: first });
+}
+
+async function completeJlptIfNeeded(options: {
+  apiKey: string;
+  model: string;
+  imageBase64: string;
+  mimeType: string;
+  textInput?: string;
+  seed: Extract<JlptGeminiCallResult, { ok: true }>;
+}): Promise<JlptGeminiCallResult> {
+  const { apiKey, model, imageBase64, mimeType, textInput, seed } = options;
+
+  if (!seed.truncated && seed.questions.length > 0) {
+    return seed;
+  }
+
+  console.info("[Gemini JLPT] continuing with Mondai batches", {
+    model,
+    seedCount: seed.questions.length,
+    truncated: seed.truncated,
+    finishReason: seed.finishReason,
+    viaText: Boolean(textInput?.trim()),
+  });
+
+  let merged = seed.questions;
+  let rawParts = [seed.rawText];
+  let anyOk = seed.questions.length > 0;
+  let lastError = "";
+
+  for (const batch of JLPT_MONDAI_BATCHES) {
+    let batchResult = await callJlptGenerateContent({
+      apiKey,
+      model,
+      imageBase64,
+      mimeType,
+      textInput,
+      structured: true,
+      mondaiTypes: batch,
+    });
+
+    if (!batchResult.ok && (batchResult.kind === "parse" || isStructuredOutputError(batchResult.error))) {
+      batchResult = await callJlptGenerateContent({
+        apiKey,
+        model,
+        imageBase64,
+        mimeType,
+        textInput,
+        structured: false,
+        mondaiTypes: batch,
+      });
+    }
+
+    if (!batchResult.ok) {
+      lastError = batchResult.error;
+      console.error("[Gemini JLPT] batch failed", { batch, message: batchResult.error });
+      continue;
+    }
+
+    anyOk = true;
+    merged = mergeJlptQuestions(merged, batchResult.questions);
+    rawParts.push(batchResult.rawText);
+  }
+
+  if (!anyOk) {
+    return {
+      ok: false,
+      error: lastError || seed.rawText || "Gemini returned an incomplete analysis.",
+      model,
+      kind: "parse",
+    };
+  }
+
+  return {
+    ok: true,
+    payload: seed.payload,
+    rawText: rawParts.filter(Boolean).join("\n\n"),
+    model,
+    questions: merged,
+    finishReason: seed.finishReason,
+    truncated: false,
+  };
 }
 
 async function postJlptGenerateContent(options: {
@@ -186,21 +403,30 @@ async function postJlptGenerateContent(options: {
   model: string;
   imageBase64: string;
   mimeType: string;
+  textInput?: string;
   structured: boolean;
+  mondaiTypes?: readonly JlptMondaiType[];
 }): Promise<JlptGeminiCallResult> {
-  const { apiKey, model, imageBase64, mimeType, structured } = options;
+  const { apiKey, model, imageBase64, mimeType, textInput, structured, mondaiTypes } = options;
   const url = buildGenerateContentUrl(model, apiKey);
-  const body = buildJlptGenerateContentBody(imageBase64, mimeType, { structured });
-  const mime = body.contents[0]?.parts[1]?.inline_data?.mime_type ?? mimeType;
-  const base64Chars = body.contents[0]?.parts[1]?.inline_data?.data.length ?? 0;
+  const body = buildJlptGenerateContentBody(imageBase64, mimeType, { structured, mondaiTypes, textInput });
+  const secondPart = body.contents[0]?.parts[1];
+  const mime =
+    secondPart && "inline_data" in secondPart ? secondPart.inline_data.mime_type : undefined;
+  const base64Chars =
+    secondPart && "inline_data" in secondPart ? secondPart.inline_data.data.length : 0;
+  const textChars = textInput ? normalizeJlptTextInput(textInput).length : 0;
 
   console.info(
     "[Gemini JLPT] request",
     JSON.stringify({
       model,
       structured,
+      mondaiTypes: mondaiTypes ?? "all",
       mimeType: mime,
-      base64Chars,
+      base64Chars: base64Chars || undefined,
+      textChars: textChars || undefined,
+      maxOutputTokens: JLPT_MAX_OUTPUT_TOKENS,
       endpoint: `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       generationConfigKeys: Object.keys(body.generationConfig),
       apiKeyPresent: Boolean(apiKey),
@@ -250,17 +476,39 @@ async function postJlptGenerateContent(options: {
     return { ok: false, error: message, model, kind };
   }
 
+  const finishReason = extractFinishReason(payload);
+  const truncatedByModel = isTruncationFinishReason(finishReason);
   const parsed = questionsFromGemini(payload);
+
   if (parsed.error && parsed.questions.length === 0) {
     console.error("[Gemini JLPT] parse failed", {
       model,
       message: parsed.error,
+      finishReason,
       rawSnippet: parsed.rawText.slice(0, 500) || rawBody.slice(0, 500),
     });
     return { ok: false, error: parsed.error, model, kind: "parse" };
   }
 
-  return { ok: true, payload, rawText: parsed.rawText, model };
+  const truncated = truncatedByModel || Boolean(parsed.partial);
+  if (truncated) {
+    console.warn("[Gemini JLPT] truncated or partial response", {
+      model,
+      finishReason,
+      questionCount: parsed.questions.length,
+      partial: parsed.partial,
+    });
+  }
+
+  return {
+    ok: true,
+    payload,
+    rawText: parsed.rawText,
+    model,
+    questions: parsed.questions,
+    finishReason,
+    truncated,
+  };
 }
 
 function diagnoseFetchFailure(
@@ -412,7 +660,7 @@ export function isGeminiBillingError(message: string): boolean {
 }
 
 export function isNetworkOrTimeoutError(message: string): boolean {
-  return /fetch failed|timed out|timeout|network error|enotfound|econnrefused|econnreset|dns|vpn|firewall/i.test(
+  return /fetch failed|timed out|timeout|aborted|abort|network error|enotfound|econnrefused|econnreset|dns|vpn|firewall/i.test(
     message,
   );
 }
@@ -433,13 +681,15 @@ export function questionsFromGemini(payload: unknown): {
   questions: JlptQuestion[];
   rawText: string;
   error?: string;
+  /** True when JSON was truncated and only complete question objects were recovered. */
+  partial?: boolean;
 } {
   if (typeof payload === "string") {
     const parsed = parseModelJson(payload);
     if (!parsed) {
       return { questions: [], rawText: payload, error: "Gemini returned JSON that could not be parsed." };
     }
-    return { questions: parsed.questions, rawText: payload };
+    return { questions: parsed.questions, rawText: payload, partial: parsed.partial };
   }
 
   if (!isRecord(payload)) return { questions: [], rawText: "", error: "Gemini returned an empty response." };
@@ -459,19 +709,135 @@ export function questionsFromGemini(payload: unknown): {
     return { questions: [], rawText: text, error: blocked ?? "Gemini returned JSON that could not be parsed." };
   }
 
-  return { questions: parsed.questions, rawText: text, error: blocked };
+  return { questions: parsed.questions, rawText: text, error: blocked, partial: parsed.partial };
 }
 
-function parseModelJson(text: string): JlptAnalyzePayload | null {
+function parseModelJson(text: string): (JlptAnalyzePayload & { partial?: boolean }) | null {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] ?? text).trim();
   const start = candidate.search(/[[{]/);
   if (start < 0) return null;
+  const slice = candidate.slice(start);
   try {
-    return normalizeJlptValue(JSON.parse(candidate.slice(start)) as unknown);
+    const normalized = normalizeJlptValue(JSON.parse(slice) as unknown);
+    return normalized ? { ...normalized, partial: false } : null;
   } catch {
-    return null;
+    const recovered = recoverPartialJlptQuestions(slice);
+    return recovered;
   }
+}
+
+/** Salvage complete question objects from truncated Gemini JSON. */
+export function recoverPartialJlptQuestions(text: string): (JlptAnalyzePayload & { partial: true }) | null {
+  const questionsIdx = text.search(/"questions"\s*:\s*\[/);
+  let cursor = -1;
+  if (questionsIdx >= 0) {
+    cursor = text.indexOf("[", questionsIdx);
+  } else {
+    const rootArray = text.trimStart().startsWith("[") ? 0 : text.search(/\[[\s\S]*"mondai_type"/);
+    cursor = rootArray;
+  }
+  if (cursor < 0) return null;
+
+  const questions: JlptQuestion[] = [];
+  let i = cursor + 1;
+  while (i < text.length) {
+    while (i < text.length && /[\s,]/.test(text[i]!)) i += 1;
+    if (i >= text.length || text[i] === "]") break;
+    if (text[i] !== "{") break;
+    const extracted = extractBalancedJsonObject(text, i);
+    if (!extracted) break;
+    try {
+      const question = tidyQuestion(JSON.parse(extracted.json) as unknown);
+      if (question) questions.push(question);
+    } catch {
+      // skip malformed fragment
+    }
+    i = extracted.end;
+  }
+
+  if (questions.length === 0) return null;
+  questions.sort((a, b) => a.mondai_type - b.mondai_type || a.question_number - b.question_number);
+  return { questions, partial: true };
+}
+
+function extractBalancedJsonObject(text: string, start: number): { json: string; end: number } | null {
+  if (text[start] !== "{") return null;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escape) {
+        escape = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escape = true;
+        continue;
+      }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return { json: text.slice(start, i + 1), end: i + 1 };
+    }
+  }
+  return null;
+}
+
+export function mergeJlptQuestions(...lists: JlptQuestion[][]): JlptQuestion[] {
+  const map = new Map<string, JlptQuestion>();
+  for (const list of lists) {
+    for (const question of list) {
+      const key = `${question.mondai_type}:${question.question_number}`;
+      const previous = map.get(key);
+      if (!previous || questionCompleteness(question) >= questionCompleteness(previous)) {
+        map.set(key, question);
+      }
+    }
+  }
+  return [...map.values()].sort(
+    (a, b) => a.mondai_type - b.mondai_type || a.question_number - b.question_number,
+  );
+}
+
+function questionCompleteness(question: JlptQuestion): number {
+  return (
+    (question.japanese_sentence ? 3 : 0) +
+    (question.target_word ? 1 : 0) +
+    (question.meaning_burmese ? 1 : 0) +
+    (question.correct_option ? 1 : 0) +
+    (question.explanation_burmese ? 1 : 0) +
+    question.options_table.length * 2 +
+    question.furigana_tokens.length +
+    question.options_table.reduce(
+      (sum, row) => sum + (row.meaning_burmese ? 1 : 0) + (row.usage_burmese ? 1 : 0),
+      0,
+    )
+  );
+}
+
+export function extractFinishReason(payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  const response = isRecord(payload.response) ? payload.response : payload;
+  const candidates = Array.isArray(response.candidates) ? response.candidates : [];
+  const first = candidates.find(isRecord);
+  if (!first) return undefined;
+  const reason = first.finishReason ?? first.finish_reason;
+  return typeof reason === "string" ? reason : undefined;
+}
+
+export function isTruncationFinishReason(reason: string | undefined): boolean {
+  if (!reason) return false;
+  return /MAX_TOKENS|LENGTH|max.?token/i.test(reason);
 }
 
 function normalizeJlptValue(value: unknown): JlptAnalyzePayload | null {
@@ -505,28 +871,99 @@ function tidyQuestion(value: unknown): JlptQuestion | null {
   if (question_number === null) return null;
 
   const options_table = tidyOptions(value.options_table ?? value.optionsTable ?? value.options);
-  const japanese_sentence = asString(value.japanese_sentence ?? value.japaneseSentence ?? value.sentence);
+  let japanese_sentence = asString(value.japanese_sentence ?? value.japaneseSentence ?? value.sentence);
+  const furigana_tokens = tidyFuriganaTokens(
+    value.furigana_tokens ?? value.furiganaTokens ?? value.tokens,
+  );
   const target_word = asString(value.target_word ?? value.targetWord ?? value.target);
   const reading = asString(value.reading ?? value.furigana ?? value.yomi);
   const correct_option = asString(value.correct_option ?? value.correctOption ?? value.answer);
-  const explanation_burmese = asString(
-    value.explanation_burmese ?? value.explanationBurmese ?? value.explanation,
+  const explanation_burmese = stripForeignGlosses(
+    asString(value.explanation_burmese ?? value.explanationBurmese ?? value.explanation),
   );
-  const nuance_note = asString(value.nuance_note ?? value.nuanceNote ?? value.nuance);
+  const nuance_note = stripForeignGlosses(
+    asString(value.nuance_note ?? value.nuanceNote ?? value.nuance),
+  );
 
   if (!japanese_sentence && !target_word && options_table.length === 0) return null;
+
+  // Mondai 6: stem should be the headword only — never a dump of all 4 usage sentences.
+  if (mondai_type === 6) {
+    japanese_sentence = tidyMondai6Stem(japanese_sentence, target_word);
+  }
+
+  const normalizedOptions = options_table.map((row) => {
+    const isCorrect = row.option.trim() !== "" && row.option.trim() === correct_option.trim();
+    return {
+      ...row,
+      // Prefer question-level reading for the correct option when the row omits it.
+      reading: row.reading || (isCorrect ? reading : ""),
+      why_wrong_burmese: isCorrect ? "" : row.why_wrong_burmese,
+    };
+  });
+
+  const correctRow = normalizedOptions.find(
+    (row) => row.option.trim() !== "" && row.option.trim() === correct_option.trim(),
+  );
+  const meaning_burmese =
+    primaryMeaning(
+      stripForeignGlosses(
+        asString(
+          value.meaning_burmese ??
+            value.meaningBurmese ??
+            value.target_word_meaning ??
+            value.targetWordMeaning,
+        ),
+      ),
+    ) || primaryMeaning(correctRow?.meaning_burmese);
 
   return {
     mondai_type,
     question_number,
     japanese_sentence,
+    furigana_tokens,
     target_word,
     reading,
+    meaning_burmese,
     correct_option,
-    options_table,
+    options_table: normalizedOptions,
     explanation_burmese,
     nuance_note,
   };
+}
+
+/** Drop concatenated 用法用例 blobs; keep a short headword stem for Mondai 6. */
+function tidyMondai6Stem(stem: string, targetWord: string): string {
+  const trimmed = stem.trim();
+  const target = targetWord.trim();
+  if (!trimmed) return target;
+  // Numbered multi-option dump: "掲示1 …。2 …。3 …。4 …。"
+  if (/\d\s*[.．、]?\s*.{8,}[\d]/.test(trimmed) || (trimmed.match(/[。．]/g) ?? []).length >= 2) {
+    return target || trimmed.slice(0, 40);
+  }
+  if (target && trimmed === target) return target;
+  // Prefer the headword when the stem is just that word (possibly with fluff).
+  if (target && (trimmed === target || trimmed.startsWith(target) && trimmed.length <= target.length + 4)) {
+    return target;
+  }
+  // Long stem that already embeds the headword → collapse to headword for the header.
+  if (target && trimmed.includes(target) && Array.from(trimmed).length > 40) {
+    return target;
+  }
+  return trimmed;
+}
+
+function tidyFuriganaTokens(value: unknown): JlptFuriganaToken[] {
+  if (!Array.isArray(value)) return [];
+  const tokens: JlptFuriganaToken[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const surface = asString(item.surface ?? item.text ?? item.word ?? item.kanji);
+    if (!surface) continue;
+    const reading = asString(item.reading ?? item.furigana ?? item.yomi);
+    tokens.push({ surface, reading });
+  }
+  return tokens;
 }
 
 function tidyOptions(value: unknown): JlptOptionRow[] {
@@ -536,22 +973,70 @@ function tidyOptions(value: unknown): JlptOptionRow[] {
     if (!isRecord(item)) continue;
     const option = asString(item.option ?? item.number ?? item.label ?? item.id);
     const japanese = asString(item.japanese ?? item.text ?? item.word ?? item.kanji);
-    const meaning_burmese = asString(
-      item.meaning_burmese ?? item.meaningBurmese ?? item.burmese ?? item.meaning ?? item.myanmar,
+    const reading = asString(item.reading ?? item.furigana ?? item.yomi);
+    // Keep option meanings intact for the 意味 table — do not shorten here.
+    const meaning_burmese = stripForeignGlosses(
+      asString(item.meaning_burmese ?? item.meaningBurmese ?? item.burmese ?? item.meaning ?? item.myanmar),
+    );
+    let usage_burmese = stripForeignGlosses(
+      asString(item.usage_burmese ?? item.usageBurmese ?? item.usage ?? item.context ?? item.collocation),
+    );
+    let example_sentence = asString(
+      item.example_sentence ?? item.exampleSentence ?? item.example ?? item.usage_example,
+    );
+    let example_burmese = stripForeignGlosses(
+      asString(item.example_burmese ?? item.exampleBurmese ?? item.example_meaning_burmese),
+    );
+    // Legacy: models used to embed 「ဥပမာ: …」 inside usage_burmese — peel it out.
+    if (!example_sentence && usage_burmese) {
+      const split = splitIncorrectReasonBody(usage_burmese);
+      if (split.example) {
+        usage_burmese = stripForeignGlosses(split.body);
+        example_sentence = split.example;
+      }
+    }
+    const sentence_burmese = stripForeignGlosses(
+      asString(
+        item.sentence_burmese ??
+          item.sentenceBurmese ??
+          item.sentence_meaning_burmese ??
+          item.full_meaning_burmese ??
+          item.translation_burmese,
+      ),
+    );
+    const why_wrong_burmese = stripForeignGlosses(
+      asString(
+        item.why_wrong_burmese ??
+          item.whyWrongBurmese ??
+          item.why_wrong ??
+          item.whyWrong ??
+          item.distractor_reason ??
+          item.incorrect_reason,
+      ),
     );
     if (!option && !japanese && !meaning_burmese) continue;
-    rows.push({ option, japanese, meaning_burmese });
+    rows.push({
+      option,
+      japanese,
+      reading,
+      meaning_burmese,
+      usage_burmese,
+      example_sentence,
+      example_burmese,
+      sentence_burmese,
+      why_wrong_burmese,
+    });
   }
   return rows;
 }
 
 function toMondaiType(value: unknown): JlptMondaiType | null {
-  if (typeof value === "number" && (value === 4 || value === 5 || value === 6)) return value;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 6) {
+    return value as JlptMondaiType;
+  }
   if (typeof value === "string") {
-    const match = value.trim().match(/([456])/);
-    if (match?.[1] === "4" || match?.[1] === "5" || match?.[1] === "6") {
-      return Number(match[1]) as JlptMondaiType;
-    }
+    const match = value.trim().match(/([1-6])/);
+    if (match?.[1]) return Number(match[1]) as JlptMondaiType;
   }
   return null;
 }
@@ -624,10 +1109,8 @@ function blockReason(payload: Record<string, unknown>): string | undefined {
   if (feedback && typeof feedback.blockReason === "string" && feedback.blockReason !== "BLOCK_REASON_UNSPECIFIED") {
     return `Gemini blocked the photo (${feedback.blockReason}).`;
   }
-  const response = isRecord(payload.response) ? payload.response : payload;
-  const candidates = Array.isArray(response.candidates) ? response.candidates : [];
-  const first = candidates.find(isRecord);
-  if (first && (first.finishReason === "SAFETY" || first.finishReason === "PROHIBITED_CONTENT")) {
+  const reason = extractFinishReason(payload);
+  if (reason === "SAFETY" || reason === "PROHIBITED_CONTENT") {
     return "Gemini blocked the photo.";
   }
   return undefined;

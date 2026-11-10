@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
+/* Relative path: Tailwind/PostCSS does not always honor package.json "exports" for shadcn/tailwind.css */
+@import "../node_modules/shadcn/dist/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -130,9 +131,16 @@
   * {
     @apply border-border outline-ring/50;
   }
+  html {
+    /* Prevent horizontal scrollbar flash shifting the page sideways */
+    overflow-x: clip;
+    /* Keep layout width stable when vertical scrollbar appears/disappears */
+    scrollbar-gutter: stable;
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    min-height: 100%;
+    min-height: 100dvh;
+    overflow-x: clip;
     background-image:
       radial-gradient(1100px 520px at -8% -10%, color-mix(in oklab, var(--primary) 16%, transparent), transparent 62%),
       radial-gradient(900px 480px at 108% -12%, color-mix(in oklab, var(--moss) 18%, transparent), transparent 58%);
@@ -140,6 +148,61 @@
   }
   ::selection {
     background: color-mix(in oklab, var(--primary) 28%, white);
+  }
+}
+
+/*
+ * Disable same-document View Transitions.
+ * Framer `PageTransition` already fades routes; stacking both caused flicker / jitter.
+ */
+@view-transition {
+  navigation: none;
+}
+
+/* Stable app chrome — reserves bottom nav space so route changes don’t reflow height */
+.app-chrome {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+}
+
+.app-chrome__main {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+@media (max-width: 639px) {
+  .app-chrome--with-nav .app-chrome__main {
+    /* Match fixed bottom tab bar: 3.75rem + safe area */
+    padding-bottom: calc(3.75rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* Route shell used by PageTransition — hold height, GPU layer for fade */
+.page-shell {
+  min-height: 100%;
+  width: 100%;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  /* Isolate paint so fade doesn’t dirty the sticky chrome */
+  contain: paint;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-shell {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+@keyframes sumi-shimmer {
+  100% {
+    transform: translateX(100%);
   }
 }
 
@@ -184,4 +247,31 @@
   background:
     radial-gradient(120% 80% at 0% 0%, color-mix(in oklab, var(--primary) 14%, transparent), transparent 55%),
     var(--paper);
+}
+
+/* Sentence wrapper — stable baseline; tooltips portal to document.body */
+.furigana-sentence {
+  display: block;
+  line-height: 1.65;
+  text-wrap: pretty;
+  overflow: visible;
+}
+
+/* Always-visible ruby (flashcard back) */
+.furigana-ruby {
+  display: inline;
+  vertical-align: baseline;
+  ruby-position: over;
+  -webkit-ruby-position: before;
+  ruby-align: center;
+  font-variant-east-asian: proportional-width;
+}
+
+.furigana-ruby > .furigana-rt,
+.furigana-ruby > rt {
+  font-size: 0.55em;
+  line-height: 1;
+  text-align: center;
+  letter-spacing: 0.02em;
+  font-variant-east-asian: proportional-width;
 }

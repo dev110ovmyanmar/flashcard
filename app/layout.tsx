@@ -34,7 +34,8 @@ const myanmar = Noto_Sans_Myanmar({
 });
 
 export const metadata: Metadata = {
-  title: "Sumi — Japanese flashcards",
+  applicationName: "Sumi",
+  title: "Sumi",
   description:
     "Turn a scanned vocabulary page into a flip deck. Kanji on the front. Hiragana and Myanmar on the back.",
 };
@@ -55,7 +56,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${instrument.variable} ${sansJP.variable} ${serifJP.variable} ${myanmar.variable} h-full`}
     >
-      <body className="min-h-full">
+      <body className="min-h-dvh">
         <Providers>{children}</Providers>
       </body>
     </html>

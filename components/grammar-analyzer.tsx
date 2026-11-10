@@ -1,45 +1,38 @@
 "use client";
 
-import { Camera, ImagePlus, Loader2, Sparkles, X } from "lucide-react";
-import Link from "next/link";
+import { Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import type { AnalyzerInputMode } from "@/components/analyzer-input-mode";
+import { AnalyzerInputPanel } from "@/components/analyzer-input-panel";
+import { AnalysisSkeleton } from "@/components/analysis-skeleton";
+import { AnalyzerPageHeader } from "@/components/analyzer-page-header";
 import { GrammarQuestionCard } from "@/components/grammar-question-card";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
-import { fetchGrammarAnalyzeStatus, requestGrammarAnalyze } from "@/lib/client-grammar";
+import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
+import { requestGrammarAnalyze, requestGrammarAnalyzeText } from "@/lib/client-grammar";
 import { fileToJpegBase64ForJlpt } from "@/lib/prepare-image";
 import type { GrammarQuestion } from "@/src/constants/grammarPrompt";
+import { UI } from "@/src/constants/uiCopy";
 
 type PreparedGrammarImage = { base64: string; previewUrl: string };
 
-const PAGE_TITLE = "Grammar & ★ Analyzer";
-
-const btnAnalyze =
-  "h-11 min-w-[7.5rem] flex-1 gap-2 rounded-xl px-5 text-sm font-medium border border-emerald-600/30 bg-emerald-600 text-white shadow-none transition-colors duration-200 hover:bg-emerald-500 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-600 dark:hover:bg-emerald-500 sm:flex-none [&_svg:not([class*='size-'])]:size-4";
-const btnUtility =
-  "h-9 gap-1.5 rounded-lg px-3 text-xs font-medium text-stone-600 transition-colors duration-200 hover:bg-stone-100 hover:text-stone-900 dark:text-neutral-400 dark:hover:bg-neutral-800/80 dark:hover:text-neutral-100 [&_svg:not([class*='size-'])]:size-3.5";
-const btnUtilityOutline =
-  "h-9 gap-1.5 rounded-lg border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 shadow-none transition-colors duration-200 hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900 dark:border-neutral-700 dark:bg-transparent dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-800/60 dark:hover:text-neutral-100 [&_svg:not([class*='size-'])]:size-3.5";
+const PAGE_TITLE = UI.page.grammar;
+const MAX_TEXT_CHARS = 28_000;
 
 export function GrammarAnalyzer() {
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const [inputMode, setInputMode] = useState<AnalyzerInputMode>("image");
   const [dragging, setDragging] = useState(false);
   const [prepared, setPrepared] = useState<PreparedGrammarImage | null>(null);
+  const [textInput, setTextInput] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [questions, setQuestions] = useState<GrammarQuestion[]>([]);
-  const [geminiReady, setGeminiReady] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchGrammarAnalyzeStatus(controller.signal)
-      .then(setGeminiReady)
-      .catch(() => setGeminiReady(false));
-    return () => controller.abort();
-  }, []);
+  const geminiReady = useGeminiStatus();
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -49,6 +42,8 @@ export function GrammarAnalyzer() {
     if (!next) return;
     setError(null);
     setQuestions([]);
+    setTextInput("");
+    setInputMode("image");
     try {
       const nextPrepared = await fileToJpegBase64ForJlpt(next);
       setPrepared(nextPrepared);
@@ -58,26 +53,54 @@ export function GrammarAnalyzer() {
     }
   }
 
+  function switchMode(next: AnalyzerInputMode) {
+    if (next === inputMode) return;
+    abortRef.current?.abort();
+    setAnalyzing(false);
+    setError(null);
+    setQuestions([]);
+    setDragging(false);
+    if (next === "image") {
+      setTextInput("");
+    } else {
+      setPrepared(null);
+    }
+    setInputMode(next);
+  }
+
   function clearSelection() {
     abortRef.current?.abort();
     setPrepared(null);
+    setTextInput("");
     setAnalyzing(false);
     setError(null);
     setQuestions([]);
     setDragging(false);
   }
 
+  function startNewAnalysis() {
+    clearSelection();
+  }
+
   async function analyze() {
-    if (!prepared || analyzing) return;
+    const trimmed = textInput.trim();
+    const usingText = inputMode === "text";
+    if (usingText ? !trimmed : !prepared) return;
+    if (analyzing) return;
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setError(null);
+    setQuestions([]);
     setAnalyzing(true);
     try {
-      const result = await requestGrammarAnalyze(prepared.base64, "image/jpeg", controller.signal);
+      const result = usingText
+        ? await requestGrammarAnalyzeText(trimmed, controller.signal)
+        : await requestGrammarAnalyze(prepared!.base64, "image/jpeg", controller.signal);
       if (controller.signal.aborted) return;
       setQuestions(result.questions);
+      if (result.source === "cache") toast.message(UI.results.cacheLoaded);
     } catch (caught) {
       if (controller.signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) return;
       setQuestions([]);
@@ -87,154 +110,58 @@ export function GrammarAnalyzer() {
     }
   }
 
-  return (
-    <div className="min-h-full">
-      <header className="sticky top-0 z-30 border-b border-stone-200/90 bg-white/85 pt-[env(safe-area-inset-top)] backdrop-blur-xl dark:border-neutral-800/80 dark:bg-[#0d1117]/90">
-        <div className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <Link
-              href="/"
-              className="inline-flex h-11 shrink-0 items-center rounded-xl px-3 text-sm font-medium text-stone-600 transition-all duration-200 hover:bg-stone-100 hover:text-stone-900 sm:h-9 dark:text-neutral-400 dark:hover:bg-neutral-800/70 dark:hover:text-neutral-100"
-            >
-              ← Decks
-            </Link>
-            <p className="truncate text-sm font-medium text-stone-900 dark:text-neutral-100">{PAGE_TITLE}</p>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+  const hasResults = questions.length > 0;
+  const showInput = !hasResults;
+  const canAnalyze = inputMode === "text" ? textInput.trim().length > 0 : Boolean(prepared);
 
-      <main className="mx-auto w-full max-w-3xl px-3 pt-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-12">
-        {geminiReady === false ? (
-          <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm leading-6 text-amber-950 sm:mb-5 sm:px-4 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-100">
-            No Gemini API key is set. Add <code className="text-xs">GEMINI_API_KEY</code> to{" "}
-            <code className="text-xs">.env.local</code>, then restart the dev server.
-          </p>
+  return (
+    <div className="flex min-h-full flex-col">
+      <AnalyzerPageHeader title={PAGE_TITLE} />
+
+      <main className="mx-auto w-full max-w-4xl space-y-4 px-4 pt-5 pb-6 sm:space-y-5 sm:px-6 sm:pt-7 sm:pb-8">
+        <GeminiKeyNotice />
+
+        {showInput ? (
+          <AnalyzerInputPanel
+            mode={inputMode}
+            onModeChange={switchMode}
+            analyzing={analyzing}
+            canAnalyze={canAnalyze}
+            geminiReady={geminiReady === true}
+            dragging={dragging}
+            prepared={prepared}
+            textInput={textInput}
+            maxTextChars={MAX_TEXT_CHARS}
+            imageHint={UI.hints.grammarImage}
+            imageAlt={UI.hints.grammarImageAlt}
+            textTitle={UI.hints.grammarTextTitle}
+            textHint={UI.hints.grammarTextHint}
+            textPlaceholder={"1\n彼は忙しい_____、いつも笑顔で対応してくれる。\n1. にもかかわらず\n2. にかかわらず\n3. にせよ\n4. とはいえ"}
+            textareaId="grammar-text-input"
+            onTextChange={(value) => {
+              setTextInput(value);
+              setPrepared(null);
+              setError(null);
+              setQuestions([]);
+            }}
+            onPickFile={() => fileRef.current?.click()}
+            onPickCamera={() => cameraRef.current?.click()}
+            onClear={clearSelection}
+            onAnalyze={() => void analyze()}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              void takeFile(event.dataTransfer.files?.[0] ?? null);
+            }}
+          />
         ) : null}
 
-        <section className="w-full">
-          <div
-            className={[
-              "w-full overflow-hidden rounded-2xl border shadow-sm transition-colors duration-200 dark:shadow-xl",
-              dragging
-                ? "border-emerald-400/60 bg-emerald-50/80 dark:border-emerald-500/40 dark:bg-emerald-950/30"
-                : "border-stone-200 bg-white dark:border-neutral-800/80 dark:bg-[#0d1117]",
-            ].join(" ")}
-          >
-            <div
-              className={[
-                "px-4 py-6 text-center transition-colors duration-200 sm:px-6 sm:py-8",
-                prepared
-                  ? "bg-stone-50/80 dark:bg-[#161b22]"
-                  : "border-b border-dashed border-stone-200 dark:border-neutral-800",
-              ].join(" ")}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragging(false);
-                void takeFile(event.dataTransfer.files?.[0] ?? null);
-              }}
-            >
-              {prepared ? (
-                <div className="relative mx-auto max-w-full">
-                  {/* Local preview of a compressed photo the user just chose. */}
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={prepared.previewUrl}
-                    alt="Selected grammar page"
-                    className={[
-                      "mx-auto max-h-48 w-full rounded-xl object-contain transition-opacity sm:max-h-64",
-                      analyzing ? "opacity-40" : "",
-                    ].join(" ")}
-                  />
-                  {analyzing ? (
-                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2">
-                      <Loader2 className="size-7 animate-spin text-emerald-600 dark:text-emerald-400" />
-                      <p className="text-sm font-medium tracking-tight text-stone-900 dark:text-neutral-100">
-                        Analyzing grammar…
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              ) : (
-                <>
-                  <div className="mx-auto grid size-12 place-items-center rounded-xl border border-stone-200 bg-white text-emerald-700 dark:border-neutral-700 dark:bg-[#161b22] dark:text-emerald-400">
-                    <ImagePlus className="size-5" />
-                  </div>
-                  <p className="mt-3.5 text-sm font-medium tracking-tight text-stone-900 dark:text-neutral-100">
-                    Drop a grammar / ★ page here
-                  </p>
-                  <p className="mt-1.5 text-xs text-stone-600 dark:text-neutral-400">JPEG, PNG, or WebP</p>
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-3 border-t border-stone-200 px-3 py-3 dark:border-neutral-800 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4 sm:py-3.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={btnUtilityOutline}
-                  disabled={analyzing}
-                  onClick={() => fileRef.current?.click()}
-                >
-                  <ImagePlus />
-                  Choose photo
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className={btnUtilityOutline}
-                  disabled={analyzing}
-                  onClick={() => cameraRef.current?.click()}
-                >
-                  <Camera />
-                  Camera
-                </Button>
-                {prepared ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className={btnUtility}
-                    disabled={analyzing}
-                    onClick={clearSelection}
-                  >
-                    <X />
-                    Clear
-                  </Button>
-                ) : null}
-              </div>
-
-              <Button
-                type="button"
-                className={btnAnalyze}
-                disabled={!prepared || analyzing || geminiReady === false}
-                onClick={() => void analyze()}
-              >
-                {analyzing ? <Loader2 className="animate-spin" /> : <Sparkles />}
-                {analyzing ? "Analyzing…" : "Explain"}
-              </Button>
-            </div>
-          </div>
-
-          {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
-
-          {analyzing && prepared ? (
-            <div className="mt-4 flex items-center gap-3 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 dark:border-neutral-800 dark:bg-[#161b22]">
-              <Loader2 className="size-4 shrink-0 animate-spin text-emerald-600 dark:text-emerald-400" />
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-stone-900 dark:text-neutral-100">Reading grammar patterns…</p>
-                <p lang="my" className="font-myanmar text-xs text-stone-600 dark:text-neutral-400">
-                  ခဏစောင့်ပါ — AI က ရှင်းလင်းချက်ရေးနေသည်
-                </p>
-              </div>
-            </div>
-          ) : null}
-        </section>
+        {error ? <p className="text-sm leading-6 text-destructive">{error}</p> : null}
 
         <input
           ref={fileRef}
@@ -258,12 +185,32 @@ export function GrammarAnalyzer() {
           }}
         />
 
-        {questions.length > 0 ? (
-          <section className="mt-6 w-full space-y-4 sm:mt-8">
-            <p className="text-xs font-semibold tracking-wider text-stone-600 uppercase dark:text-neutral-400">
-              {questions.length} question{questions.length === 1 ? "" : "s"}
-            </p>
-            <div className="grid w-full gap-4 sm:gap-5">
+        {analyzing && !hasResults ? (
+          <AnalysisSkeleton label={UI.hints.grammarLoading} cards={3} />
+        ) : null}
+
+        {hasResults ? (
+          <section className="space-y-4 sm:space-y-5">
+            <div className="flex items-end justify-between gap-3 px-0.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+                  {UI.results.results}
+                </p>
+                <h2 className="mt-0.5 text-base font-semibold tracking-tight text-foreground sm:text-lg">
+                  {UI.results.questions(questions.length)}
+                </h2>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+                onClick={startNewAnalysis}
+              >
+                <Plus className="size-3.5" aria-hidden />{UI.results.new}</Button>
+            </div>
+
+            <div className="grid gap-3.5 sm:gap-4">
               {questions.map((question, index) => (
                 <GrammarQuestionCard
                   key={`${question.questionNumber}-${index}-${question.grammarPattern}`}
