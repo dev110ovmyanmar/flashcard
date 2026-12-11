@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { ExportDeckButton } from "@/components/export-deck-button";
 import { FuriganaHover } from "@/components/furigana-hover";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -237,6 +238,12 @@ export function DeckLibrary({
                       {formatUpdated(deck.updatedAt)}
                     </p>
                     <div className="flex shrink-0 items-center gap-1">
+                      <ExportDeckButton
+                        deck={deck}
+                        label="PDF"
+                        hideLabelOnMobile
+                        className="h-9 rounded-xl px-2.5 sm:h-8"
+                      />
                       <Button
                         type="button"
                         variant="ghost"

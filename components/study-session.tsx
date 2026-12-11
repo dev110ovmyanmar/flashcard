@@ -1,9 +1,10 @@
 "use client";
 
 import { AnimatePresence, motion, type PanInfo } from "framer-motion";
-import { Check, RotateCcw, RotateCw, Undo2 } from "lucide-react";
+import { Check, RotateCcw, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Confetti } from "@/components/confetti";
+import { ExportDeckButton } from "@/components/export-deck-button";
 import { FlashCard } from "@/components/flash-card";
 import { Button } from "@/components/ui/button";
 import { cardGesture } from "@/lib/card-gesture";
@@ -143,32 +144,6 @@ export function StudySession({
     else if (gesture === "flip") setFlipped((value) => !value);
   }
 
-  function flipAgain() {
-    if (!current || session.phase !== "study") return;
-    if (flipped) {
-      const alreadyMissed = (session.repeats[current.id] ?? 0) > 0;
-      if (!alreadyMissed) {
-        setHistory({ card: current, session });
-        onGrade(current.id, "hard");
-      }
-      setFlipped(false);
-      setSession((currentSession) => ({
-        ...currentSession,
-        repeats: {
-          ...currentSession.repeats,
-          [current.id]: (currentSession.repeats[current.id] ?? 0) + 1,
-        },
-      }));
-      return;
-    }
-
-    const missed = session.queue.filter((id) => (session.repeats[id] ?? 0) > 0);
-    const others = session.queue.filter((id) => (session.repeats[id] ?? 0) === 0);
-    const alreadyFirst = missed.length > 0 && session.queue.slice(0, missed.length).every((id) => missed.includes(id));
-    if (missed.length === 0 || (alreadyFirst && session.queue[0] === current.id)) return;
-    nudge({ ...session, queue: [...missed, ...others], trail: [] }, 1);
-  }
-
   function commitGrade(grade: Grade) {
     if (!current || lock.current || session.phase !== "study") return;
     lock.current = true;
@@ -242,9 +217,6 @@ export function StudySession({
   });
 
   const struggled = Object.keys(session.repeats).length;
-  const missedCount = session.queue.filter((id) => (session.repeats[id] ?? 0) > 0).length;
-  const otherMissed = current ? session.queue.some((id) => id !== current.id && (session.repeats[id] ?? 0) > 0) : false;
-  const canFlipAgain = session.phase === "study" && Boolean(current) && (flipped || otherMissed);
 
   return (
     <div ref={stageRef} tabIndex={-1} className="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] outline-none sm:px-0 sm:pt-5">
@@ -271,8 +243,8 @@ export function StudySession({
       </div>
 
       <div className="mt-4 flex items-end justify-between gap-3">
-        <div>
-          <p className="text-sm font-medium" aria-live="polite">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium" aria-live="polite">
             {session.phase === "done"
               ? "Round complete"
               : session.phase === "empty"
@@ -285,12 +257,15 @@ export function StudySession({
             {session.mastered.length} remembered this round
           </p>
         </div>
-        {history ? (
-          <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={undo}>
-            <Undo2 />
-            Undo
-          </Button>
-        ) : null}
+        <div className="flex shrink-0 items-center gap-1">
+          <ExportDeckButton deck={deck} label="Export" variant="ghost" className="rounded-full" />
+          {history ? (
+            <Button type="button" variant="ghost" size="sm" className="rounded-full" onClick={undo}>
+              <Undo2 />
+              Undo
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
         <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${progress}%` }} />
@@ -370,43 +345,30 @@ export function StudySession({
         </AnimatePresence>
       </div>
 
-      <div className="mt-4 flex flex-col gap-2 sm:mt-5">
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:mt-5 sm:gap-3">
         <Button
           type="button"
           variant="outline"
-          className="h-12 rounded-full bg-card/80"
-          disabled={!canFlipAgain}
-          onClick={flipAgain}
+          className="h-14 rounded-full bg-card/80 text-[15px] sm:h-12 sm:text-sm"
+          disabled={session.phase !== "study"}
+          onClick={() => commitGrade("hard")}
         >
-          <RotateCw />
-          Flip again
-          {missedCount > 0 ? <span className="tabular-nums text-muted-foreground">{missedCount}</span> : null}
+          <RotateCcw />
+          <span className="sm:hidden">Again</span>
+          <span className="hidden sm:inline">Review again</span>
         </Button>
-        <div className="grid grid-cols-2 gap-2 sm:gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            className="h-14 rounded-full bg-card/80 text-[15px] sm:h-12 sm:text-sm"
-            disabled={session.phase !== "study"}
-            onClick={() => commitGrade("hard")}
-          >
-            <RotateCcw />
-            <span className="sm:hidden">Again</span>
-            <span className="hidden sm:inline">Review again</span>
-          </Button>
-          <Button
-            type="button"
-            className="h-14 rounded-full text-[15px] sm:h-12 sm:text-sm"
-            disabled={session.phase !== "study"}
-            onClick={() => commitGrade("easy")}
-          >
-            <Check />
-            Got it
-          </Button>
-        </div>
+        <Button
+          type="button"
+          className="h-14 rounded-full text-[15px] sm:h-12 sm:text-sm"
+          disabled={session.phase !== "study"}
+          onClick={() => commitGrade("easy")}
+        >
+          <Check />
+          Got it
+        </Button>
       </div>
       <p className="mt-3 text-center text-xs text-muted-foreground sm:hidden">
-        {flipped ? "Swipe left for the next card. Flip again stays on this one." : "Swipe up to flip. Swipe left for the next card."}
+        {flipped ? "Swipe up to flip back. Swipe left for the next card." : "Swipe up to flip. Swipe left for the next card."}
       </p>
       <p className="mt-3 hidden text-center text-xs text-muted-foreground sm:block">
         Drag up to flip, left for the next card. Space flips. ← review again · → got it
