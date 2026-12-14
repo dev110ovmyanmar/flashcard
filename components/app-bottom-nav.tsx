@@ -30,10 +30,8 @@ export function AppBottomNav({ active }: { active: AppBottomTab }) {
     <nav
       aria-label={UI.nav.aria}
       className={[
-        "fixed inset-x-0 bottom-0 z-40 sm:hidden",
-        "border-t border-border/60 bg-background/90 backdrop-blur-xl",
-        "pb-[env(safe-area-inset-bottom)]",
-        "shadow-[0_-8px_24px_-16px_rgba(0,0,0,0.18)] dark:shadow-[0_-8px_28px_-14px_rgba(0,0,0,0.55)]",
+        "glass fixed inset-x-0 bottom-0 z-40 sm:hidden",
+        "border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)]",
         "transform-gpu",
       ].join(" ")}
       style={{ transform: "translate3d(0,0,0)" }}

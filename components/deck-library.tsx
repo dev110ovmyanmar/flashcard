@@ -31,16 +31,15 @@ import { cardFace, deckStats } from "@/lib/decks";
 import { formatUpdated, sourceLabel } from "@/lib/format";
 import type { Deck } from "@/lib/types";
 
-/** Shared surface language — soft border, whisper shadow (Notion / Linear). */
-const surfaceCard =
-  "rounded-2xl border border-border/50 bg-card/80 shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:border-border/40 dark:bg-card/60 dark:shadow-[0_1px_2px_rgba(0,0,0,0.2)]";
+/** Frosted panel shared by the desk. */
+const surfaceCard = "glass rounded-2xl";
 
 const modePill =
   [
     "inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-3.5",
     "text-sm font-medium whitespace-nowrap text-muted-foreground",
     "transition-all duration-200",
-    "hover:bg-background hover:text-foreground hover:shadow-[0_1px_2px_rgba(0,0,0,0.04)]",
+    "hover:bg-muted/70 hover:text-foreground",
     "active:scale-[0.98]",
     "[&_svg:not([class*='size-'])]:size-3.5",
   ].join(" ");
@@ -117,17 +116,12 @@ export function DeckLibrary({
             if (file) onFile(file);
           }}
           className={[
-            "group w-full rounded-2xl border border-dashed p-6 text-center sm:p-8",
+            "glass group w-full rounded-2xl border-dashed p-6 text-center sm:p-8",
             "transition-all duration-200",
             "focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40",
             dragging
-              ? "border-primary/45 bg-primary/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
-              : [
-                  "border-border/60 bg-muted/10",
-                  "hover:border-neutral-300 hover:bg-neutral-50/50",
-                  "dark:hover:border-border dark:hover:bg-muted/25",
-                  "shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
-                ].join(" "),
+              ? "border-primary/45 bg-primary/10"
+              : "hover:bg-muted/40",
           ].join(" ")}
         >
           <div
@@ -136,7 +130,7 @@ export function DeckLibrary({
               "shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-colors duration-200 sm:size-14",
               dragging
                 ? "border-primary/30"
-                : "border-border/50 group-hover:border-neutral-300 dark:group-hover:border-border",
+                : "border-border/50 group-hover:border-primary/30",
             ].join(" ")}
           >
             <ImagePlus className="size-5" aria-hidden />

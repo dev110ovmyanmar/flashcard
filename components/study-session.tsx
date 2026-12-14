@@ -221,7 +221,7 @@ export function StudySession({
   return (
     <div ref={stageRef} tabIndex={-1} className="mx-auto flex w-full max-w-xl flex-1 flex-col px-4 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] outline-none sm:px-0 sm:pt-5">
       <Confetti show={session.phase === "done"} />
-      <div className="grid grid-cols-2 rounded-full border border-border bg-card/80 p-1">
+      <div className="glass grid grid-cols-2 rounded-full p-1">
         <button
           type="button"
           aria-pressed={mode === "all"}
@@ -311,13 +311,13 @@ export function StudySession({
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -12 }}
-              className="card-wash w-full rounded-[1.75rem] border border-border px-6 py-12 text-center shadow-[0_30px_70px_-28px_color-mix(in_oklab,var(--foreground)_28%,transparent)]"
+              className="study-card w-full rounded-[1.75rem] px-6 py-12 text-center shadow-[0_24px_50px_-28px_rgba(28,25,23,0.35)]"
             >
               {session.phase === "done" ? (
                 <>
-                  <p className="font-serif text-5xl text-primary">習</p>
+                  <p className="font-serif text-5xl">習</p>
                   <h2 className="mt-4 text-2xl font-semibold tracking-tight">This round is finished.</h2>
-                  <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-muted-foreground">
+                  <p className="study-card-muted mx-auto mt-3 max-w-sm text-sm leading-6">
                     All {total} cards were marked easy.
                     {struggled > 0
                       ? ` ${struggled} needed another look before they stuck.`
@@ -332,7 +332,7 @@ export function StudySession({
               ) : (
                 <>
                   <h2 className="text-2xl font-semibold tracking-tight">No cards in the weak list.</h2>
-                  <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-muted-foreground">
+                  <p className="study-card-muted mx-auto mt-3 max-w-sm text-sm leading-6">
                     Tap Review again on a card and it will wait here for another pass.
                   </p>
                   <Button type="button" className="mt-6 rounded-full" onClick={() => changeMode("all")}>
@@ -349,7 +349,7 @@ export function StudySession({
         <Button
           type="button"
           variant="outline"
-          className="h-14 rounded-full bg-card/80 text-[15px] sm:h-12 sm:text-sm"
+          className="glass h-14 rounded-full text-[15px] sm:h-12 sm:text-sm"
           disabled={session.phase !== "study"}
           onClick={() => commitGrade("hard")}
         >

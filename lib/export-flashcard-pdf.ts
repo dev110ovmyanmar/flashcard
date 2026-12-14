@@ -1,6 +1,5 @@
 import {
   buildFlashcardSheet,
-  ellipsize,
   flashcardPdfFilename,
   packBlockPages,
   wrapText,
@@ -11,30 +10,48 @@ import {
 const PAGE_W = 794;
 const PAGE_H = 1123;
 const SCALE = 2;
-const MARGIN_X = 40;
+const MARGIN_X = 32;
+const MARGIN_TOP = 28;
 const TABLE_W = PAGE_W - MARGIN_X * 2;
-const CONTENT_BOTTOM = PAGE_H - 64;
-const BODY = 13;
-const LINE = 20;
-const PAD_X = 8;
-const PAD_Y = 5;
-const INK = "#1a1a1a";
+const CONTENT_BOTTOM = PAGE_H - 36;
 
-const JP_FALLBACK = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif';
-const MY_FALLBACK = '"Myanmar Text", "Noto Sans Myanmar", "Myanmar MN", sans-serif';
+const TITLE_SIZE = 26;
+const HEADER_SIZE = 22;
+const BODY = 24;
+const LINE = 42;
+const TITLE_LINE = 36;
+const PAD_X = 10;
+const PAD_Y = 10;
+const HEADER_H = 52;
 
-type MeasuredBlock =
-  | { kind: "section"; height: number; lines: string[] }
-  | { kind: "entry"; height: number; written: string[]; reading: string[]; meaning: string[] };
+const TITLE_BLUE = "#2e76ba";
+const HEADER_BLUE = "#9bc1e6";
+const INK = "#111111";
+const GRID = "#1a1a1a";
+const PAPER = "#ffffff";
+
+const JP_FALLBACK = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP"';
+const MY_FALLBACK = '"Myanmar Text", "Noto Sans Myanmar", "Myanmar MN"';
+
+const HEADERS = ["No", "ひらがな", "漢字", "ミャンマー語"] as const;
+
+type MeasuredRow = {
+  height: number;
+  no: string;
+  reading: string[];
+  written: string[];
+  meaning: string[];
+};
 
 type Fonts = {
   title: string;
-  running: string;
-  bold: string;
+  header: string;
   body: string;
   meaning: string;
   footer: string;
 };
+
+type Columns = [number, number, number, number];
 
 export async function downloadFlashcardPdf(deck: {
   name: string;
@@ -45,7 +62,8 @@ export async function downloadFlashcardPdf(deck: {
   }
 
   const sheet = buildFlashcardSheet(deck);
-  if (sheet.blocks.length === 0) {
+  const entries = sheet.blocks.filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry");
+  if (entries.length === 0) {
     throw new Error("This deck has no cards to export.");
   }
 
@@ -59,14 +77,13 @@ export async function downloadFlashcardPdf(deck: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Couldn't prepare the PDF.");
 
-  const cols = columnWidths();
-  const measured = measureBlocks(ctx, sheet, fonts, cols);
-  const firstTop = tableTop(ctx, sheet.title, false, fonts);
-  const restTop = tableTop(ctx, sheet.title, true, fonts);
+  const cols = columnWidths(ctx, fonts, entries.length);
+  const measured = measureRows(ctx, fonts, cols, entries);
+  const top = tableTop(ctx, sheet.title, fonts);
   const pages = packBlockPages(
-    measured.map((block) => ({ kind: block.kind, height: block.height })),
-    CONTENT_BOTTOM - firstTop,
-    CONTENT_BOTTOM - restTop,
+    measured.map((row) => ({ kind: "entry" as const, height: row.height })),
+    CONTENT_BOTTOM - top,
+    CONTENT_BOTTOM - top,
   );
   if (pages.length === 0) throw new Error("This deck has no cards to export.");
 
@@ -79,8 +96,7 @@ export async function downloadFlashcardPdf(deck: {
       title: sheet.title,
       fonts,
       cols,
-      compact: pageIndex > 0,
-      blocks: indexes.map((index) => measured[index]).filter((block): block is MeasuredBlock => Boolean(block)),
+      rows: indexes.map((index) => measured[index]).filter((row): row is MeasuredRow => Boolean(row)),
       page: pageIndex + 1,
       total: pages.length,
     });
@@ -108,86 +124,129 @@ function readFamilies(): { jp: string; my: string } {
 }
 
 function makeFonts(jp: string, my: string): Fonts {
+  const jpStack = stack(jp, JP_FALLBACK);
+  const myStack = stack(my, MY_FALLBACK, jp, JP_FALLBACK);
+  const both = stack(jp, JP_FALLBACK, my, MY_FALLBACK);
   return {
-    title: face(700, 24, jp, JP_FALLBACK),
-    running: face(700, 15, jp, JP_FALLBACK),
-    bold: face(700, BODY, jp, JP_FALLBACK),
-    body: face(400, BODY, jp, JP_FALLBACK),
-    meaning: face(400, BODY, my, MY_FALLBACK),
-    footer: face(400, 11, jp, JP_FALLBACK),
+    title: face(700, TITLE_SIZE, both),
+    header: face(700, HEADER_SIZE, both),
+    body: face(400, BODY, jpStack),
+    meaning: face(400, BODY, myStack),
+    footer: face(400, 13, jpStack),
   };
 }
 
-function familyList(family: string, fallback: string): string {
-  return `${family ? `${family}, ` : ""}${fallback}`;
+function stack(...parts: string[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    for (const token of part.split(",")) {
+      const name = token.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  if (!seen.has("sans-serif")) out.push("sans-serif");
+  return out.join(", ");
 }
 
-function face(weight: 400 | 700, size: number, family: string, fallback: string): string {
-  return `${weight} ${size}px ${familyList(family, fallback)}`;
+function face(weight: 400 | 700, size: number, families: string): string {
+  return `${weight} ${size}px ${families}`;
 }
 
-async function loadFaces(
-  jp: string,
-  my: string,
-  fonts: Fonts,
-  sheet: FlashcardSheet,
-): Promise<void> {
+async function loadFaces(jp: string, my: string, fonts: Fonts, sheet: FlashcardSheet): Promise<void> {
   const probe = document.createElement("div");
   probe.setAttribute("aria-hidden", "true");
   probe.style.cssText = "position:fixed;left:-9999px;top:0;pointer-events:none;";
   const jpEl = document.createElement("div");
-  jpEl.style.fontFamily = familyList(jp, JP_FALLBACK);
+  jpEl.style.fontFamily = stack(jp, JP_FALLBACK);
   jpEl.style.fontWeight = "700";
-  jpEl.textContent = `漢字${sheet.title}含む生活`;
+  jpEl.textContent = `漢字ひらがな${sheet.title}含む生活`;
   const myEl = document.createElement("div");
-  myEl.style.fontFamily = familyList(my, MY_FALLBACK);
-  myEl.textContent = sheet.blocks
-    .filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry")
-    .map((block) => block.entry.meaning)
-    .join("")
-    .slice(0, 80) || "အတွေ့အကြုံ";
+  myEl.style.fontFamily = stack(my, MY_FALLBACK);
+  myEl.textContent =
+    sheet.blocks
+      .filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry")
+      .map((block) => block.entry.meaning)
+      .join("")
+      .slice(0, 80) || "အတွေ့အကြုံ";
   probe.append(jpEl, myEl);
   document.body.append(probe);
   try {
     await Promise.all(
       [
         document.fonts.load(fonts.title, jpEl.textContent),
-        document.fonts.load(fonts.bold, jpEl.textContent),
+        document.fonts.load(fonts.header, `${jpEl.textContent}ミャンマー語`),
         document.fonts.load(fonts.body, jpEl.textContent),
         document.fonts.load(fonts.meaning, myEl.textContent),
         document.fonts.ready,
-      ].map(
-        (job) => Promise.resolve(job).catch(() => undefined),
-      ),
+      ].map((job) => Promise.resolve(job).catch(() => undefined)),
     );
   } finally {
     probe.remove();
   }
 }
 
-function columnWidths(): [number, number, number] {
-  const written = Math.round(TABLE_W * 0.36);
-  const reading = Math.round(TABLE_W * 0.36);
-  return [written, reading, TABLE_W - written - reading];
+function columnWidths(ctx: CanvasRenderingContext2D, fonts: Fonts, rowCount: number): Columns {
+  ctx.font = fonts.header;
+  const headerNo = ctx.measureText("No").width;
+  ctx.font = fonts.body;
+  const widestNo = ctx.measureText(String(Math.max(rowCount, 1))).width;
+  const no = Math.ceil(Math.max(headerNo, widestNo) + PAD_X * 2 + 6);
+  const rest = TABLE_W - no;
+  const reading = Math.round(rest * 0.33);
+  const written = Math.round(rest * 0.24);
+  return [no, reading, written, rest - reading - written];
 }
 
-function measureBlocks(
+function measureRows(
   ctx: CanvasRenderingContext2D,
-  sheet: FlashcardSheet,
   fonts: Fonts,
-  cols: [number, number, number],
-): MeasuredBlock[] {
-  return sheet.blocks.map((block) => {
-    if (block.type === "section") {
-      const lines = wrapped(ctx, fonts.bold, block.label, TABLE_W - PAD_X * 2);
-      return { kind: "section", height: rowHeight(lines.length), lines };
-    }
-    const written = wrapped(ctx, fonts.body, block.entry.written, cols[0] - PAD_X * 2);
+  cols: Columns,
+  entries: Array<{ type: "entry"; entry: SheetEntry }>,
+): MeasuredRow[] {
+  return entries.map((block, index) => {
     const reading = wrapped(ctx, fonts.body, block.entry.reading, cols[1] - PAD_X * 2);
-    const meaning = wrapped(ctx, fonts.meaning, block.entry.meaning, cols[2] - PAD_X * 2);
-    const lines = Math.max(written.length, reading.length, meaning.length, 1);
-    return { kind: "entry", height: rowHeight(lines), written, reading, meaning };
+    const written = wrapped(ctx, fonts.body, block.entry.written, cols[2] - PAD_X * 2);
+    const meaning = wrapped(ctx, fonts.meaning, block.entry.meaning, cols[3] - PAD_X * 2);
+    const lines = Math.max(reading.length, written.length, meaning.length, 1);
+    return {
+      height: PAD_Y * 2 + lines * LINE,
+      no: String(index + 1),
+      reading,
+      written,
+      meaning,
+    };
   });
+}
+
+function wrapTitle(measure: (text: string) => number, text: string, maxWidth: number): string[] {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return [""];
+  if (measure(normalized) <= maxWidth) return [normalized];
+
+  const lines: string[] = [];
+  let line = "";
+  for (const word of normalized.split(" ")) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (line && measure(candidate) > maxWidth) {
+      lines.push(line);
+      if (measure(word) > maxWidth) {
+        const broken = wrapText(measure, word, maxWidth);
+        lines.push(...broken.slice(0, -1));
+        line = broken[broken.length - 1] ?? "";
+      } else {
+        line = word;
+      }
+      continue;
+    }
+    line = candidate;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
 }
 
 function wrapped(ctx: CanvasRenderingContext2D, font: string, text: string, width: number): string[] {
@@ -195,31 +254,23 @@ function wrapped(ctx: CanvasRenderingContext2D, font: string, text: string, widt
   return wrapText((value) => ctx.measureText(value).width, text, width);
 }
 
-function rowHeight(lines: number): number {
-  return PAD_Y * 2 + Math.max(1, lines) * LINE;
+function tableTop(ctx: CanvasRenderingContext2D, title: string, fonts: Fonts): number {
+  return layoutFor(ctx, title, fonts).rowsY;
 }
 
-function tableTop(ctx: CanvasRenderingContext2D, title: string, compact: boolean, fonts: Fonts): number {
-  return chrome(ctx, title, compact, fonts).tableTop;
-}
-
-function chrome(ctx: CanvasRenderingContext2D, title: string, compact: boolean, fonts: Fonts) {
-  const font = compact ? fonts.running : fonts.title;
-  const lineH = compact ? 20 : 32;
-  const start = compact ? 36 : 42;
-  ctx.font = font;
+function layoutFor(ctx: CanvasRenderingContext2D, title: string, fonts: Fonts) {
+  ctx.font = fonts.title;
   const measure = (value: string) => ctx.measureText(value).width;
-  const titleLines = compact ? [ellipsize(measure, title, TABLE_W)] : wrapText(measure, title, TABLE_W);
-  const rule = compact ? 2 : 4;
-  const textBottom = start + titleLines.length * lineH;
+  const titleLines = wrapTitle(measure, title, TABLE_W - PAD_X * 2);
+  const titleH = Math.max(56, titleLines.length * TITLE_LINE + 20);
+  const titleY = MARGIN_TOP;
+  const headerY = titleY + titleH;
   return {
-    textY: start,
-    lineH,
-    font,
+    titleY,
+    titleH,
     titleLines,
-    ruleY: textBottom + 8,
-    rule,
-    tableTop: textBottom + 8 + rule + 12,
+    headerY,
+    rowsY: headerY + HEADER_H,
   };
 }
 
@@ -228,53 +279,99 @@ function drawPage(
   page: {
     title: string;
     fonts: Fonts;
-    cols: [number, number, number];
-    compact: boolean;
-    blocks: MeasuredBlock[];
+    cols: Columns;
+    rows: MeasuredRow[];
     page: number;
     total: number;
   },
 ) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  const header = chrome(ctx, page.title, page.compact, page.fonts);
-  const footerLabel = footerText(ctx, page.fonts.footer, page.title, page.page, page.total);
+  const layout = layoutFor(ctx, page.title, page.fonts);
 
   ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-  ctx.fillStyle = "#ffffff";
+  ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, PAGE_W, PAGE_H);
-  ctx.fillStyle = INK;
-  ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  ctx.font = header.font;
-  ctx.fillStyle = INK;
-  header.titleLines.forEach((line, index) => {
-    ctx.fillText(line, MARGIN_X, header.textY + index * header.lineH);
-  });
-  ctx.fillStyle = "#111111";
-  ctx.fillRect(MARGIN_X, header.ruleY, TABLE_W, header.rule);
 
-  const rows: Array<{ kind: "section" | "entry"; y: number; h: number }> = [];
-  let y = header.tableTop;
-  for (const block of page.blocks) {
-    rows.push({ kind: block.kind, y, h: block.height });
-    const textY = y + PAD_Y;
-    if (block.kind === "section") {
-      drawLines(ctx, page.fonts.bold, block.lines, MARGIN_X + PAD_X, textY);
-    } else {
-      drawLines(ctx, page.fonts.body, block.written, MARGIN_X + PAD_X, textY);
-      drawLines(ctx, page.fonts.body, block.reading, MARGIN_X + page.cols[0] + PAD_X, textY);
-      drawLines(ctx, page.fonts.meaning, block.meaning, MARGIN_X + page.cols[0] + page.cols[1] + PAD_X, textY);
-    }
-    y += block.height;
+  ctx.fillStyle = TITLE_BLUE;
+  ctx.fillRect(MARGIN_X, layout.titleY, TABLE_W, layout.titleH);
+  ctx.fillStyle = PAPER;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = page.fonts.title;
+  const titleMid = layout.titleY + layout.titleH / 2;
+  const titleShift = ((layout.titleLines.length - 1) * TITLE_LINE) / 2;
+  layout.titleLines.forEach((line, index) => {
+    ctx.fillText(line, PAGE_W / 2, titleMid - titleShift + index * TITLE_LINE);
+  });
+
+  ctx.fillStyle = HEADER_BLUE;
+  ctx.fillRect(MARGIN_X, layout.headerY, TABLE_W, HEADER_H);
+  ctx.font = page.fonts.header;
+  ctx.fillStyle = INK;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  HEADERS.forEach((label, index) => {
+    const x = columnX(page.cols, index);
+    clipText(ctx, x, layout.headerY, page.cols[index], HEADER_H, () => {
+      ctx.fillText(label, x + PAD_X, layout.headerY + HEADER_H / 2);
+    });
+  });
+
+  let y = layout.rowsY;
+  for (const row of page.rows) {
+    clipText(ctx, columnX(page.cols, 0), y, page.cols[0], row.height, () => {
+      drawLines(ctx, page.fonts.body, [row.no], columnX(page.cols, 0) + PAD_X, rowTextY(y, row.height, 1));
+    });
+    clipText(ctx, columnX(page.cols, 1), y, page.cols[1], row.height, () => {
+      drawLines(ctx, page.fonts.body, row.reading, columnX(page.cols, 1) + PAD_X, rowTextY(y, row.height, row.reading.length));
+    });
+    clipText(ctx, columnX(page.cols, 2), y, page.cols[2], row.height, () => {
+      drawLines(ctx, page.fonts.body, row.written, columnX(page.cols, 2) + PAD_X, rowTextY(y, row.height, row.written.length));
+    });
+    clipText(ctx, columnX(page.cols, 3), y, page.cols[3], row.height, () => {
+      drawLines(ctx, page.fonts.meaning, row.meaning, columnX(page.cols, 3) + PAD_X, rowTextY(y, row.height, row.meaning.length));
+    });
+    y += row.height;
   }
 
-  strokeTable(ctx, header.tableTop, page.cols, rows);
-  drawFooter(ctx, page.fonts.footer, footerLabel);
+  strokeTable(ctx, layout.titleY, layout.headerY, layout.rowsY, page.cols, page.rows);
+  if (page.total > 1) drawFooter(ctx, page.fonts.footer, `${page.page} / ${page.total}`);
+}
+
+function columnX(cols: Columns, index: number): number {
+  let x = MARGIN_X;
+  for (let i = 0; i < index; i += 1) x += cols[i];
+  return x;
+}
+
+function rowTextY(rowY: number, rowH: number, lines: number): number {
+  const count = Math.max(1, lines);
+  const block = count * LINE;
+  const top = rowY + Math.max(PAD_Y, (rowH - block) / 2);
+  return top + LINE / 2;
+}
+
+function clipText(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  draw: () => void,
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x + 2, y + 1, Math.max(0, w - 4), Math.max(0, h - 2));
+  ctx.clip();
+  draw();
+  ctx.restore();
 }
 
 function drawLines(ctx: CanvasRenderingContext2D, font: string, lines: string[], x: number, y: number) {
   ctx.font = font;
   ctx.fillStyle = INK;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
   lines.forEach((line, index) => {
     if (!line) return;
     ctx.fillText(line, x, y + index * LINE);
@@ -283,70 +380,49 @@ function drawLines(ctx: CanvasRenderingContext2D, font: string, lines: string[],
 
 function strokeTable(
   ctx: CanvasRenderingContext2D,
-  top: number,
-  cols: [number, number, number],
-  rows: Array<{ kind: "section" | "entry"; y: number; h: number }>,
+  titleY: number,
+  headerY: number,
+  rowsY: number,
+  cols: Columns,
+  rows: MeasuredRow[],
 ) {
-  if (rows.length === 0) return;
-  const bottom = rows[rows.length - 1]!.y + rows[rows.length - 1]!.h;
+  const bottom = rows.reduce((y, row) => y + row.height, rowsY);
   const left = MARGIN_X;
   const right = MARGIN_X + TABLE_W;
-  const x1 = left + cols[0];
-  const x2 = x1 + cols[1];
 
   ctx.beginPath();
-  ctx.strokeStyle = "#222222";
-  ctx.lineWidth = 1;
-  ctx.moveTo(left, top);
-  ctx.lineTo(right, top);
+  ctx.strokeStyle = GRID;
+  ctx.lineWidth = 1.25;
+  ctx.moveTo(left, titleY);
+  ctx.lineTo(right, titleY);
+  ctx.moveTo(left, headerY);
+  ctx.lineTo(right, headerY);
+  ctx.moveTo(left, rowsY);
+  ctx.lineTo(right, rowsY);
+  let y = rowsY;
   for (const row of rows) {
-    const edge = row.y + row.h;
-    ctx.moveTo(left, edge);
-    ctx.lineTo(right, edge);
+    y += row.height;
+    ctx.moveTo(left, y);
+    ctx.lineTo(right, y);
   }
-  ctx.moveTo(left, top);
+  ctx.moveTo(left, titleY);
   ctx.lineTo(left, bottom);
-  ctx.moveTo(right, top);
+  ctx.moveTo(right, titleY);
   ctx.lineTo(right, bottom);
-  for (const row of rows) {
-    if (row.kind !== "entry") continue;
-    ctx.moveTo(x1, row.y);
-    ctx.lineTo(x1, row.y + row.h);
-    ctx.moveTo(x2, row.y);
-    ctx.lineTo(x2, row.y + row.h);
+  let x = left;
+  for (let index = 0; index < cols.length - 1; index += 1) {
+    x += cols[index];
+    ctx.moveTo(x, headerY);
+    ctx.lineTo(x, bottom);
   }
   ctx.stroke();
-
-  ctx.beginPath();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#111111";
-  for (const row of rows) {
-    if (row.kind !== "section") continue;
-    ctx.moveTo(left, row.y);
-    ctx.lineTo(right, row.y);
-  }
-  ctx.stroke();
-}
-
-function footerText(ctx: CanvasRenderingContext2D, font: string, title: string, page: number, total: number): string {
-  const suffix = total > 1 ? `  ·  ${page} / ${total}` : "";
-  ctx.font = font;
-  const measure = (value: string) => ctx.measureText(value).width;
-  return `${ellipsize(measure, title, Math.max(40, TABLE_W - measure(suffix)))}${suffix}`;
 }
 
 function drawFooter(ctx: CanvasRenderingContext2D, font: string, label: string) {
-  const ruleY = PAGE_H - 46;
-  ctx.beginPath();
-  ctx.strokeStyle = "#111111";
-  ctx.lineWidth = 1;
-  ctx.moveTo(MARGIN_X, ruleY);
-  ctx.lineTo(MARGIN_X + TABLE_W, ruleY);
-  ctx.stroke();
   ctx.font = font;
-  ctx.fillStyle = "#222222";
+  ctx.fillStyle = "#444444";
   ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText(label, PAGE_W / 2, ruleY + 8);
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, PAGE_W / 2, PAGE_H - 18);
   ctx.textAlign = "left";
 }
