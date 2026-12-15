@@ -5,6 +5,7 @@ import {
   ImagePlus,
   Layers,
   Loader2,
+  Merge,
   Pencil,
   Plus,
   ScanText,
@@ -52,6 +53,7 @@ export function DeckLibrary({
   onStudy,
   onEdit,
   onDelete,
+  onMerge,
 }: {
   decks: Deck[];
   onScan: () => void;
@@ -60,11 +62,26 @@ export function DeckLibrary({
   onStudy: (id: string) => void;
   onEdit: (deck: Deck) => void;
   onDelete: (id: string) => void;
+  onMerge: (ids: string[]) => void;
 }) {
   const geminiConfigured = useGeminiStatus();
   const [dragging, setDragging] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Deck | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmMerge, setConfirmMerge] = useState(false);
   const ordered = [...decks].sort((a, b) => b.updatedAt - a.updatedAt);
+  const picked = ordered.filter((deck) => selected.has(deck.id));
+  const mergeTarget =
+    [...picked].sort((a, b) => a.createdAt - b.createdAt || a.updatedAt - b.updatedAt)[0] ?? null;
+
+  function toggle(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pt-6 pb-6 sm:px-6 sm:py-10">
@@ -155,6 +172,26 @@ export function DeckLibrary({
       </section>
 
       <section className="mt-10 sm:mt-12">
+        {ordered.length > 1 ? (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs leading-5 text-muted-foreground">
+              {picked.length >= 2
+                ? `${picked.length} decks selected. The first card stays first, and the last card stays last.`
+                : "Select two or more decks to merge them into one."}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              disabled={picked.length < 2}
+              onClick={() => setConfirmMerge(true)}
+            >
+              <Merge />
+              Merge into one
+            </Button>
+          </div>
+        ) : null}
         {ordered.length === 0 ? (
           <div className={[surfaceCard, "p-6 text-center sm:p-8"].join(" ")}>
             <div className="mx-auto grid size-12 place-items-center rounded-xl border border-border/50 bg-muted/25 text-muted-foreground sm:size-14">
@@ -195,11 +232,24 @@ export function DeckLibrary({
                   className={[
                     surfaceCard,
                     "flex flex-col p-6 transition-shadow duration-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)] sm:p-6",
+                    selected.has(deck.id) ? "ring-2 ring-primary/40" : "",
                   ].join(" ")}
                 >
+                  <div className="flex items-start gap-3">
+                    {ordered.length > 1 ? (
+                      <label className="mt-1 shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={selected.has(deck.id)}
+                          aria-label={`Select ${deck.name}`}
+                          onChange={() => toggle(deck.id)}
+                          className="size-4 accent-primary"
+                        />
+                      </label>
+                    ) : null}
                   <button
                     type="button"
-                    className="flex w-full items-start gap-3 text-left"
+                    className="flex min-w-0 flex-1 items-start gap-3 text-left"
                     onClick={() => onStudy(deck.id)}
                   >
                     <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-muted/40 font-serif text-2xl">
@@ -221,6 +271,7 @@ export function DeckLibrary({
                       </p>
                     </div>
                   </button>
+                  </div>
                   <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-muted">
                     <div
                       className="h-full rounded-full bg-moss"
@@ -252,7 +303,15 @@ export function DeckLibrary({
                         variant="ghost"
                         size="icon-sm"
                         aria-label={`Delete ${deck.name}`}
-                        onClick={() => setPendingDelete(deck)}
+                        onClick={() => {
+                          setSelected((current) => {
+                            if (!current.has(deck.id)) return current;
+                            const next = new Set(current);
+                            next.delete(deck.id);
+                            return next;
+                          });
+                          setPendingDelete(deck);
+                        }}
                       >
                         <Trash2 />
                       </Button>
@@ -272,6 +331,35 @@ export function DeckLibrary({
           </ul>
         )}
       </section>
+
+      <Dialog open={confirmMerge} onOpenChange={setConfirmMerge}>
+        <DialogContent>
+          <DialogHeader className="text-left">
+            <DialogTitle>Merge into {mergeTarget?.name}?</DialogTitle>
+            <DialogDescription>
+              {picked.length} decks become one. Their cards and review history move into{" "}
+              {mergeTarget?.name}, and the other selected decks are removed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" className="rounded-xl" onClick={() => setConfirmMerge(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              className="rounded-xl"
+              onClick={() => {
+                if (picked.length < 2) return;
+                onMerge(picked.map((deck) => deck.id));
+                setSelected(new Set());
+                setConfirmMerge(false);
+              }}
+            >
+              Merge decks
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <DialogContent>

@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { useDecks } from "@/hooks/use-decks";
 import { downloadGoiBackup, readBackupFile } from "@/lib/backup";
-import { blankRows, createDeck, mergeDeck, withIds } from "@/lib/decks";
+import { blankRows, createDeck, mergeDeck, mergeDecks, withIds } from "@/lib/decks";
 import { datedDeckName } from "@/lib/format";
 import type { Card, DeckSource, OcrSuccess, PersistedState, ScanMode, VocabRow } from "@/lib/types";
 
@@ -138,6 +138,17 @@ export function SumiApp() {
     if (action === "study") openStudy(deck.id);
   }
 
+  function handleMergeDecks(ids: string[]) {
+    if (!decks) return;
+    const next = mergeDecks(decks, ids);
+    replaceDecks(next);
+    const kept = decks
+      .filter((deck) => ids.includes(deck.id))
+      .sort((a, b) => a.createdAt - b.createdAt || a.updatedAt - b.updatedAt)[0];
+    const merged = next.find((deck) => deck.id === kept?.id);
+    if (merged) toast.success(`Merged into ${merged.name} · ${merged.cards.length} cards`);
+  }
+
   function handleGrade(cardId: string, grade: "easy" | "hard") {
     if (!active) return;
     gradeCard(active.id, cardId, grade);
@@ -207,6 +218,7 @@ export function SumiApp() {
           onStudy={openStudy}
           onEdit={(deck) => openEdit(deck.id)}
           onDelete={deleteDeck}
+          onMerge={handleMergeDecks}
         />
       )}
 

@@ -65,14 +65,14 @@ export function FlashCard({
         </div>
 
         <div className={`${faceClass} flip-face-back ${flipped ? "" : "pointer-events-none"}`} aria-hidden={!flipped}>
-          <div className="flex h-full w-full flex-col items-center justify-center px-6 py-6 text-center sm:px-10 sm:py-8">
-            <p className="study-card-muted text-[11px] tracking-[0.16em] uppercase">Reading</p>
-            <p lang="ja" className="mt-2 max-w-full font-serif text-4xl leading-tight sm:text-6xl">
+          <div className="flex h-full w-full flex-col items-center justify-center overflow-y-auto px-6 py-6 text-center sm:px-10 sm:py-8">
+            <p className="study-card-muted text-[10px] tracking-[0.16em] uppercase">Reading</p>
+            <p lang="ja" className="mt-2 max-w-full font-serif text-3xl leading-tight sm:text-5xl">
               {card.reading || "—"}
             </p>
-            <span className="my-5 h-px w-12 bg-current/20 sm:my-6" aria-hidden />
-            <p className="study-card-muted text-[11px] tracking-[0.16em] uppercase">Myanmar</p>
-            <p lang="my" className="mt-2 max-w-sm font-myanmar text-2xl leading-[1.7] sm:text-4xl">
+            <span className="my-4 h-px w-12 bg-current/15 sm:my-5" aria-hidden />
+            <p className="study-card-muted text-[10px] tracking-[0.16em] uppercase">Myanmar</p>
+            <p lang="my" className="mt-2 max-w-sm font-myanmar text-xl leading-[1.85] text-balance sm:text-2xl">
               {card.meaning || "—"}
             </p>
           </div>
