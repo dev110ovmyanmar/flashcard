@@ -82,6 +82,24 @@ test("wraps by grapheme and keeps a short line intact", () => {
   assert.deepEqual(wrapText(widthOf, "", 10), [""]);
 });
 
+test("moves a whole Myanmar syllable to the next line instead of splitting it", () => {
+  const widthOf = (text: string) => [...text].length;
+  assert.deepEqual(wrapText(widthOf, "ပါဝင်သည်", 20), ["ပါဝင်သည်"]);
+  assert.deepEqual(wrapText(widthOf, "ကန်ကန်", 4), ["ကန်", "ကန်"]);
+  assert.deepEqual(wrapText(widthOf, "မြန်မာ", 5), ["မြန်", "မာ"]);
+  assert.deepEqual(wrapText(widthOf, "ပါးစပ်ထဲ", 4), ["ပါး", "စပ်", "ထဲ"]);
+  assert.deepEqual(wrapText(widthOf, "ကျောင်းသား", 8), ["ကျောင်း", "သား"]);
+  assert.deepEqual(wrapText(widthOf, "လျှောက်ထားသည်", 7), ["လျှောက်", "ထားသည်"]);
+  assert.deepEqual(wrapText(widthOf, "ဂျုံရောနေသည်", 5), ["ဂျုံ", "ရောနေ", "သည်"]);
+  assert.deepEqual(wrapText(widthOf, "ရေပါသည်", 3), ["ရေ", "ပါ", "သည်"]);
+  assert.deepEqual(wrapText(widthOf, "ရေ ပါ", 2), ["ရေ", "ပါ"]);
+});
+
+test("splits a Myanmar syllable only when that syllable is wider than the line", () => {
+  const widthOf = (text: string) => [...text].length;
+  assert.deepEqual(wrapText(widthOf, "မြန်", 2), ["မြ", "န်"]);
+});
+
 test("ellipsizes text that does not fit", () => {
   const widthOf = (text: string) => text.length;
   assert.equal(ellipsize(widthOf, "生活", 10), "生活");

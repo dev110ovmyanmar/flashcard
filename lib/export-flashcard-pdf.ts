@@ -251,7 +251,16 @@ function wrapTitle(measure: (text: string) => number, text: string, maxWidth: nu
 
 function wrapped(ctx: CanvasRenderingContext2D, font: string, text: string, width: number): string[] {
   ctx.font = font;
-  return wrapText((value) => ctx.measureText(value).width, text, width);
+  return wrapText((value) => textWidth(ctx, value), text, width);
+}
+
+function textWidth(ctx: CanvasRenderingContext2D, value: string): number {
+  const metrics = ctx.measureText(value);
+  const right = metrics.actualBoundingBoxRight;
+  if (typeof right === "number" && Number.isFinite(right) && right > 0) {
+    return Math.max(metrics.width, right);
+  }
+  return metrics.width;
 }
 
 function tableTop(ctx: CanvasRenderingContext2D, title: string, fonts: Fonts): number {

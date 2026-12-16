@@ -97,21 +97,7 @@ export function wrapText(measure: (text: string) => number, text: string, maxWid
   if (!normalized) return [""];
   if (maxWidth <= 0) return [normalized];
   if (measure(normalized) <= maxWidth) return [normalized];
-
-  const lines: string[] = [];
-  let line = "";
-  for (const segment of graphemes(normalized)) {
-    if (segment === " " && !line) continue;
-    const candidate = line + segment;
-    if (line && measure(candidate) > maxWidth) {
-      lines.push(line);
-      line = segment === " " ? "" : segment;
-      continue;
-    }
-    line = candidate;
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [""];
+  return layoutLines(measure, wrapSegments(normalized), maxWidth, true);
 }
 
 export function ellipsize(measure: (text: string) => number, text: string, maxWidth: number): string {
@@ -174,4 +160,116 @@ function graphemes(text: string): string[] {
     return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((part) => part.segment);
   }
   return Array.from(text);
+}
+
+/**
+ * Units that may start a line.
+ * Myanmar syllables stay whole: a grapheme break falls before vowel signs
+ * such as ာ and း, which otherwise land on the next line as a half character.
+ */
+function wrapSegments(text: string): string[] {
+  const parts = graphemes(text);
+  const units: string[] = [];
+  let index = 0;
+  while (index < parts.length) {
+    if (!isMyanmarSyllableStart(parts, index)) {
+      units.push(parts[index] ?? "");
+      index += 1;
+      continue;
+    }
+    let syllable = parts[index] ?? "";
+    index += 1;
+    while (index < parts.length && isMyanmarContinuation(parts, index)) {
+      syllable += parts[index] ?? "";
+      index += 1;
+    }
+    units.push(syllable);
+  }
+  return units;
+}
+
+function layoutLines(
+  measure: (text: string) => number,
+  segments: string[],
+  maxWidth: number,
+  splitWide: boolean,
+): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const segment of segments) {
+    if (segment === " " && !line) continue;
+    const candidate = line + segment;
+    if (line && measure(candidate) > maxWidth) {
+      lines.push(line);
+      if (segment === " ") {
+        line = "";
+        continue;
+      }
+      if (splitWide && measure(segment) > maxWidth) {
+        const broken = layoutLines(measure, graphemes(segment), maxWidth, false);
+        lines.push(...broken.slice(0, -1));
+        line = broken[broken.length - 1] ?? "";
+        continue;
+      }
+      line = segment;
+      continue;
+    }
+    if (!line && splitWide && segment !== " " && measure(segment) > maxWidth) {
+      const broken = layoutLines(measure, graphemes(segment), maxWidth, false);
+      lines.push(...broken.slice(0, -1));
+      line = broken[broken.length - 1] ?? "";
+      continue;
+    }
+    line = candidate;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
+
+function isMyanmarSyllableStart(parts: string[], index: number): boolean {
+  const cluster = parts[index] ?? "";
+  const head = cluster.codePointAt(0);
+  if (head === undefined || !isMyanmarOnset(head)) return false;
+  const previous = parts[index - 1] ?? "";
+  const previousCode = lastCodePoint(previous);
+  if (previousCode === 0x1039) return false;
+  const nextCode = secondCodePoint(cluster) ?? (parts[index + 1] ?? "").codePointAt(0);
+  return nextCode !== 0x103a;
+}
+
+function isMyanmarContinuation(parts: string[], index: number): boolean {
+  if (isMyanmarSyllableStart(parts, index)) return false;
+  const cluster = parts[index] ?? "";
+  if (!cluster) return false;
+  for (const char of cluster) {
+    const code = char.codePointAt(0) ?? 0;
+    if (!isMyanmarCode(code)) return false;
+  }
+  return true;
+}
+
+function isMyanmarOnset(code: number): boolean {
+  return (
+    (code >= 0x1000 && code <= 0x102a) ||
+    code === 0x103f ||
+    (code >= 0x105a && code <= 0x105d)
+  );
+}
+
+function isMyanmarCode(code: number): boolean {
+  return (
+    (code >= 0x1000 && code <= 0x109f) ||
+    (code >= 0xa9e0 && code <= 0xa9ff) ||
+    (code >= 0xaa60 && code <= 0xaa7f)
+  );
+}
+
+function secondCodePoint(text: string): number | undefined {
+  const chars = Array.from(text);
+  return chars[1]?.codePointAt(0);
+}
+
+function lastCodePoint(text: string): number | undefined {
+  const chars = Array.from(text);
+  return chars[chars.length - 1]?.codePointAt(0);
 }
