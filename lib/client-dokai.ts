@@ -1,13 +1,14 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
-import type { DokaiGlossaryEntry, DokaiQuestion } from "@/src/constants/dokaiPrompt";
+import type { DokaiGlossaryEntry, DokaiQuestion, DokaiTrap } from "@/src/constants/dokaiPrompt";
 
 export type DokaiAnalyzeSuccess = {
   ok: true;
   source: "gemini" | "cache";
   message: string;
   passage_text: string;
-  summary_burmese: string;
+  reading_details_burmese: string;
   intent_burmese: string;
+  traps: DokaiTrap[];
   glossary: DokaiGlossaryEntry[];
   questions: DokaiQuestion[];
   rawText: string;
@@ -24,10 +25,20 @@ function isSnapSuccess(value: unknown): value is DokaiAnalyzeSuccess {
     (value.source === "gemini" || value.source === "cache") &&
     typeof value.message === "string" &&
     typeof value.passage_text === "string" &&
-    typeof value.summary_burmese === "string" &&
+    typeof value.reading_details_burmese === "string" &&
     typeof value.intent_burmese === "string" &&
+    Array.isArray(value.traps) &&
     Array.isArray(value.questions) &&
     typeof value.rawText === "string"
+  );
+}
+
+function isFreshDokaiCache(cached: DokaiAnalyzeSuccess | null): cached is DokaiAnalyzeSuccess {
+  return Boolean(
+    cached &&
+      Array.isArray(cached.questions) &&
+      typeof cached.reading_details_burmese === "string" &&
+      Array.isArray(cached.traps),
   );
 }
 
@@ -61,8 +72,8 @@ export async function requestDokaiAnalyzeImage(
   signal?: AbortSignal,
 ): Promise<DokaiAnalyzeSuccess> {
   const material = `${mimeType}:${imageBase64}`;
-  const cached = await getAnalysisCache<DokaiAnalyzeSuccess>("dokai-image", material);
-  if (cached && Array.isArray(cached.questions)) {
+  const cached = await getAnalysisCache<DokaiAnalyzeSuccess>("dokai-image-kanji", material);
+  if (isFreshDokaiCache(cached)) {
     return withGlossary({
       ...cached,
       ok: true,
@@ -84,7 +95,7 @@ export async function requestDokaiAnalyzeImage(
     signal,
   });
   const result = await parseSnap(response);
-  void setAnalysisCache("dokai-image", material, result);
+  void setAnalysisCache("dokai-image-kanji", material, result);
   return result;
 }
 
@@ -93,8 +104,8 @@ export async function requestDokaiAnalyzeText(
   signal?: AbortSignal,
 ): Promise<DokaiAnalyzeSuccess> {
   const material = `text:${textInput.trim()}`;
-  const cached = await getAnalysisCache<DokaiAnalyzeSuccess>("dokai-text", material);
-  if (cached && Array.isArray(cached.questions)) {
+  const cached = await getAnalysisCache<DokaiAnalyzeSuccess>("dokai-text-kanji", material);
+  if (isFreshDokaiCache(cached)) {
     return withGlossary({
       ...cached,
       ok: true,
@@ -110,7 +121,7 @@ export async function requestDokaiAnalyzeText(
     signal,
   });
   const result = await parseSnap(response);
-  void setAnalysisCache("dokai-text", material, result);
+  void setAnalysisCache("dokai-text-kanji", material, result);
   return result;
 }
 

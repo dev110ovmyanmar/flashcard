@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  isGeminiBillingError,
+  isGeminiQuotaError,
+  shouldTryNextJlptModel,
   buildGenerateContentUrl,
   buildJlptGenerateContentBody,
   buildJlptImageParts,
@@ -82,6 +85,19 @@ const SAMPLE = {
     },
   ],
 };
+
+test("a free-quota message tries the next model", () => {
+  const message = "You exceeded your current quota, please check your plan and billing details.";
+  assert.equal(isGeminiQuotaError(message), true);
+  assert.equal(isGeminiBillingError(message), false);
+  assert.equal(shouldTryNextJlptModel(message), true);
+});
+
+test("a real billing failure does not try the next model", () => {
+  const message = "Payment required. The billing account is disabled.";
+  assert.equal(isGeminiBillingError(message), true);
+  assert.equal(shouldTryNextJlptModel(message), false);
+});
 
 test("defaults to gemini-3.5-flash-lite and keeps supported fallbacks", () => {
   assert.equal(JLPT_DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite");

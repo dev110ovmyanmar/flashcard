@@ -36,8 +36,9 @@ export const UI = {
     answer: "Answer",
     answerAnalysis: "Answer analysis",
     answerAnalysisMy: "အဖြေ သုံးသပ်ချက်",
-    summary: "Summary",
+    readingDetails: "Reading details",
     intent: "Author's intent",
+    traps: "How it's twisted",
     cacheLoaded: "Loaded from cache",
   },
   hints: {

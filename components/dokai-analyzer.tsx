@@ -13,8 +13,9 @@ import { Button } from "@/components/ui/button";
 import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
 import { requestDokaiAnalyzeImage, requestDokaiAnalyzeText } from "@/lib/client-dokai";
 import { harvestMarkupReadings } from "@/lib/furigana";
+import { passageHoverMaps } from "@/lib/kanji-gloss";
 import { fileToJpegBase64ForJlpt } from "@/lib/prepare-image";
-import type { DokaiGlossaryEntry, DokaiQuestion } from "@/src/constants/dokaiPrompt";
+import type { DokaiGlossaryEntry, DokaiQuestion, DokaiTrap } from "@/src/constants/dokaiPrompt";
 import { UI } from "@/src/constants/uiCopy";
 
 type PreparedDokaiImage = { base64: string; previewUrl: string };
@@ -43,8 +44,9 @@ export function DokaiAnalyzer() {
   const [error, setError] = useState<string | null>(null);
 
   const [passageText, setPassageText] = useState("");
-  const [summaryBurmese, setSummaryBurmese] = useState("");
+  const [readingDetailsBurmese, setReadingDetailsBurmese] = useState("");
   const [intentBurmese, setIntentBurmese] = useState("");
+  const [traps, setTraps] = useState<DokaiTrap[]>([]);
   const [glossary, setGlossary] = useState<DokaiGlossaryEntry[]>([]);
   const [questions, setQuestions] = useState<DokaiQuestion[]>([]);
 
@@ -73,8 +75,9 @@ export function DokaiAnalyzer() {
 
   function clearResults() {
     setPassageText("");
-    setSummaryBurmese("");
+    setReadingDetailsBurmese("");
     setIntentBurmese("");
+    setTraps([]);
     setGlossary([]);
     setQuestions([]);
   }
@@ -123,8 +126,9 @@ export function DokaiAnalyzer() {
         : await requestDokaiAnalyzeImage(prepared!.base64, "image/jpeg", controller.signal);
       if (controller.signal.aborted) return;
       setPassageText(result.passage_text);
-      setSummaryBurmese(result.summary_burmese);
+      setReadingDetailsBurmese(result.reading_details_burmese);
       setIntentBurmese(result.intent_burmese);
+      setTraps(Array.isArray(result.traps) ? result.traps : []);
       setGlossary(Array.isArray(result.glossary) ? result.glossary : []);
       setQuestions(result.questions);
       if (result.source === "cache") toast.message(UI.results.cacheLoaded);
@@ -137,29 +141,23 @@ export function DokaiAnalyzer() {
     }
   }
 
-  const hasResults = Boolean(passageText || summaryBurmese || intentBurmese || questions.length);
+  const hasResults = Boolean(
+    passageText || readingDetailsBurmese || intentBurmese || traps.length || questions.length,
+  );
   const showInput = !hasResults;
   const canAnalyze = inputMode === "text" ? textInput.trim().length > 0 : Boolean(prepared);
-  const passageReadings = useMemo(() => {
-    const map: Record<string, string> = {};
-    harvestMarkupReadings(passageText, map);
-    for (const entry of glossary) {
-      const surface = entry.surface.trim();
-      const reading = entry.reading.trim();
-      if (surface && reading) map[surface] = reading;
-    }
-    return map;
+  const passageHover = useMemo(() => {
+    const maps = passageHoverMaps(
+      passageText,
+      glossary.map((entry) => ({
+        surface: entry.surface,
+        reading: entry.reading,
+        meaning: entry.meaning_burmese,
+      })),
+    );
+    harvestMarkupReadings(passageText, maps.readings);
+    return maps;
   }, [passageText, glossary]);
-
-  const passageMeanings = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const entry of glossary) {
-      const surface = entry.surface.trim();
-      const meaning = entry.meaning_burmese.trim();
-      if (surface && meaning) map[surface] = meaning;
-    }
-    return map;
-  }, [glossary]);
 
   return (
     <div className="flex min-h-full flex-col">
@@ -284,8 +282,8 @@ export function DokaiAnalyzer() {
                   <div className="relative px-5 pt-4 pb-6 sm:px-7 sm:pt-5 sm:pb-8">
                     <FuriganaHover
                       text={passageText}
-                      readings={passageReadings}
-                      meanings={passageMeanings}
+                      readings={passageHover.readings}
+                      meanings={passageHover.meanings}
                       lang="ja"
                       className={[
                         "block w-full font-serif whitespace-pre-wrap break-words",
@@ -299,22 +297,22 @@ export function DokaiAnalyzer() {
               </article>
             ) : null}
 
-            {summaryBurmese || intentBurmese ? (
+            {readingDetailsBurmese || intentBurmese ? (
               <article className="overflow-hidden rounded-xl border border-border/60 bg-card/90 shadow-xs ring-1 ring-black/[0.02] dark:border-border/50 dark:ring-white/[0.03]">
                 <div className="space-y-4 px-4 py-4 sm:px-5 sm:py-5">
-                  {summaryBurmese ? (
+                  {readingDetailsBurmese ? (
                     <div>
-                      <SectionLabel>{UI.results.summary}</SectionLabel>
+                      <SectionLabel>{UI.results.readingDetails}</SectionLabel>
                       <p
                         lang="my"
-                        className="mt-2 font-myanmar text-[14px] leading-7 break-words text-foreground/90"
+                        className="mt-2 font-myanmar text-[15px] leading-[1.95] break-words whitespace-pre-wrap text-foreground/90 sm:text-[14.5px] sm:leading-[2]"
                       >
-                        {summaryBurmese}
+                        {readingDetailsBurmese}
                       </p>
                     </div>
                   ) : null}
                   {intentBurmese ? (
-                    <div className={summaryBurmese ? "border-t border-border/40 pt-4 dark:border-white/[0.06]" : ""}>
+                    <div className={readingDetailsBurmese ? "border-t border-border/40 pt-4 dark:border-white/[0.06]" : ""}>
                       <SectionLabel>{UI.results.intent}</SectionLabel>
                       <p
                         lang="my"
@@ -324,6 +322,32 @@ export function DokaiAnalyzer() {
                       </p>
                     </div>
                   ) : null}
+                </div>
+              </article>
+            ) : null}
+
+            {traps.length > 0 ? (
+              <article className="overflow-hidden rounded-xl border border-border/60 bg-card/90 shadow-xs ring-1 ring-black/[0.02] dark:border-border/50 dark:ring-white/[0.03]">
+                <div className="border-l-[3px] border-l-primary/70 px-4 py-4 sm:px-5 sm:py-5 dark:border-l-primary/60">
+                  <SectionLabel>{UI.results.traps}</SectionLabel>
+                  <ol className="mt-3 space-y-4">
+                    {traps.map((trap, index) => (
+                      <li key={`${trap.sentence}-${index}`} className="space-y-1.5">
+                        <p
+                          lang="ja"
+                          className="font-serif text-[15px] leading-7 break-words text-foreground"
+                        >
+                          {trap.sentence}
+                        </p>
+                        <p
+                          lang="my"
+                          className="font-myanmar text-[14.5px] leading-7 break-words whitespace-pre-wrap text-foreground/80"
+                        >
+                          {trap.twist_burmese}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
                 </div>
               </article>
             ) : null}

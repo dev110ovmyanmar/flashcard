@@ -5,12 +5,14 @@ import {
   type DokaiGlossaryEntry,
   type DokaiOptionRow,
   type DokaiQuestion,
+  type DokaiTrap,
 } from "@/src/constants/dokaiPrompt";
 import { stripForeignGlosses } from "@/lib/clean-burmese";
 import {
   cleanImageBase64,
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   isStructuredOutputError,
   normalizeImageMimeType,
@@ -25,16 +27,30 @@ export const DOKAI_GEMINI_FALLBACK_MODELS = [
   "gemini-3.8-flash",
 ] as const;
 
-const REQUEST_TIMEOUT_MS = 90_000;
-const DOKAI_MAX_OUTPUT_TOKENS = 65_536;
+const REQUEST_TIMEOUT_MS = 80_000;
+/** One passage, its Burmese reading, and the questions. Lower than 64k so a long page still finishes. */
+const DOKAI_MAX_OUTPUT_TOKENS = 24_576;
 export const DOKAI_MAX_TEXT_CHARS = 28_000;
+/** Compound glosses only. Single kanji hover comes from lib/kanji-gloss.ts, so this stays small enough to finish. */
+export const DOKAI_GLOSSARY_MAX = 24;
 
 export const DOKAI_SNAP_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
     passage_text: { type: Type.STRING },
-    summary_burmese: { type: Type.STRING },
+    reading_details_burmese: { type: Type.STRING },
     intent_burmese: { type: Type.STRING },
+    traps: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          sentence: { type: Type.STRING },
+          twist_burmese: { type: Type.STRING },
+        },
+        required: ["sentence", "twist_burmese"],
+      },
+    },
     glossary: {
       type: Type.ARRAY,
       items: {
@@ -80,7 +96,7 @@ export const DOKAI_SNAP_RESPONSE_SCHEMA: Schema = {
       },
     },
   },
-  required: ["passage_text", "summary_burmese", "intent_burmese", "glossary", "questions"],
+  required: ["passage_text", "reading_details_burmese", "intent_burmese", "traps", "glossary", "questions"],
 };
 
 export type DokaiGeminiCallResult =
@@ -145,14 +161,14 @@ export async function callDokaiSnapGenerateContent(options: {
 
   if (textInput) {
     parts.push({
-      text: `次のテキストはJLPT読解（Dokai）です。画像ではなくテキストとして読み取り、設問の正解／誤答を含む指定のJSONに構造化してください。\n\n---\n${textInput}\n---`,
+      text: `次のテキストはJLPT読解です。指定JSONだけを返してください。本文・設問・選択肢に《》を付けず、glossary は複合語だけ最大24。漢字1字は付けない。reading_details_burmese は段落を保ったビルマ語の全文訳です。traps はひっかけの文を引用し、どう書いてあるかを twist_burmese で2文ずつ、最大4件です。\n\n---\n${textInput}\n---`,
     });
   } else {
     parts.push({
       inlineData: { mimeType: normalizedMime, data: imageBase64 },
     });
     parts.push({
-      text: "上の読解ページ画像から本文と設問をOCR抽出し、各設問の正解／誤答解説を含む指定JSONを返してください。設問を1問も漏らさないでください。",
+      text: "上の画像から本文と設問を抽出し、指定JSONだけを返してください。設問は漏らさない。本文・設問・選択肢に《》を付けず、glossary は複合語だけ最大24。漢字1字は付けない。reading_details_burmese は段落を保ったビルマ語の全文訳です。traps はひっかけの文を引用し、どう書いてあるかを twist_burmese で2文ずつ、最大4件です。",
     });
   }
 
@@ -175,7 +191,7 @@ export async function callDokaiSnapGenerateContent(options: {
       parsed.error &&
       parsed.payload.questions.length === 0 &&
       !parsed.payload.passage_text &&
-      !parsed.payload.summary_burmese
+      !parsed.payload.reading_details_burmese
     ) {
       return { ok: false, error: parsed.error, model, kind: "parse" };
     }
@@ -201,6 +217,7 @@ export function shouldTryNextDokaiModel(message: string): boolean {
 export {
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   isStructuredOutputError,
 };
@@ -233,6 +250,8 @@ export function dokaiSnapFromGemini(payload: unknown): {
     Array.isArray(payload.questions) ||
     typeof payload.passage_text === "string" ||
     typeof payload.passageText === "string" ||
+    typeof payload.reading_details_burmese === "string" ||
+    typeof payload.readingDetailsBurmese === "string" ||
     typeof payload.summary_burmese === "string" ||
     typeof payload.summaryBurmese === "string"
   ) {
@@ -266,17 +285,44 @@ function parseSnapJson(text: string): DokaiAnalyzePayload | null {
 function normalizeSnapValue(value: unknown): DokaiAnalyzePayload | null {
   if (!isRecord(value)) return null;
   const passage_text = asString(value.passage_text ?? value.passageText ?? value.text ?? value.passage);
-  const summary_burmese = stripForeignGlosses(
-    asString(value.summary_burmese ?? value.summaryBurmese ?? value.summary),
+  const reading_details_burmese = stripForeignGlosses(
+    asString(
+      value.reading_details_burmese ??
+        value.readingDetailsBurmese ??
+        value.details_burmese ??
+        value.passage_burmese ??
+        value.translation_burmese,
+    ),
   );
   const intent_burmese = stripForeignGlosses(
     asString(value.intent_burmese ?? value.intentBurmese ?? value.intent ?? value.takeaway_burmese),
   );
+  const traps = tidyTraps(value.traps ?? value.sentence_traps ?? value.twists);
   const glossary = tidyGlossary(value.glossary ?? value.vocab ?? value.vocabulary ?? value.words);
   const questions = tidyQuestions(value.questions ?? value.question_list ?? value.items);
 
-  if (questions.length === 0 && !passage_text && !summary_burmese && !intent_burmese) return null;
-  return { passage_text, summary_burmese, intent_burmese, glossary, questions };
+  if (questions.length === 0 && !passage_text && !reading_details_burmese && !intent_burmese && traps.length === 0) {
+    return null;
+  }
+  return { passage_text, reading_details_burmese, intent_burmese, traps, glossary, questions };
+}
+
+function tidyTraps(value: unknown): DokaiTrap[] {
+  if (!Array.isArray(value)) return [];
+  const traps: DokaiTrap[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const sentence = asString(item.sentence ?? item.japanese ?? item.line ?? item.text).replace(/《[^》]*》/g, "");
+    const twist_burmese = stripForeignGlosses(
+      asString(item.twist_burmese ?? item.twistBurmese ?? item.analysis_burmese ?? item.why_burmese ?? item.burmese),
+    );
+    if (!sentence || !twist_burmese || seen.has(sentence)) continue;
+    seen.add(sentence);
+    traps.push({ sentence, twist_burmese });
+    if (traps.length >= 4) break;
+  }
+  return traps;
 }
 
 function tidyGlossary(value: unknown): DokaiGlossaryEntry[] {
@@ -297,7 +343,7 @@ function tidyGlossary(value: unknown): DokaiGlossaryEntry[] {
     if (seen.has(surface)) continue;
     seen.add(surface);
     rows.push({ surface, reading, meaning_burmese });
-    if (rows.length >= 40) break;
+    if (rows.length >= DOKAI_GLOSSARY_MAX) break;
   }
   return rows;
 }
@@ -379,7 +425,14 @@ function tidyOptions(value: unknown): DokaiOptionRow[] {
 }
 
 function emptySnap(): DokaiAnalyzePayload {
-  return { passage_text: "", summary_burmese: "", intent_burmese: "", glossary: [], questions: [] };
+  return {
+    passage_text: "",
+    reading_details_burmese: "",
+    intent_burmese: "",
+    traps: [],
+    glossary: [],
+    questions: [],
+  };
 }
 
 function classifyDokaiError(

@@ -5,6 +5,7 @@ import {
   DOKAI_MAX_TEXT_CHARS,
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   isStructuredOutputError,
   normalizeDokaiTextInput,
@@ -169,7 +170,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const models = dokaiGeminiModelChain(process.env.GEMINI_MODEL || process.env.DOKAI_GEMINI_MODEL);
+  // Two attempts fit under maxDuration. A third 80s timeout becomes a platform 503.
+  const models = dokaiGeminiModelChain(process.env.GEMINI_MODEL || process.env.DOKAI_GEMINI_MODEL).slice(0, 2);
   let lastMessage = "Gemini did not respond. Check the key and try again.";
 
   for (const modelName of models) {
@@ -204,13 +206,17 @@ export async function POST(request: Request) {
             502,
           );
         }
-        if (result.kind === "timeout" || result.kind === "network" || isNetworkOrTimeoutError(result.error)) {
+        if (
+          result.kind === "timeout" ||
+          result.kind === "network" ||
+          isNetworkOrTimeoutError(result.error) ||
+          shouldTryNextDokaiModel(result.error)
+        ) {
           break;
         }
         if (structured && (result.kind === "parse" || isStructuredOutputError(result.error))) {
           continue;
         }
-        if (shouldTryNextDokaiModel(result.error)) break;
         return json(
           { ok: false, error: `Gemini could not analyze the reading passage. ${safeMessage(result.error)}` },
           502,
@@ -227,8 +233,9 @@ export async function POST(request: Request) {
             ? `Analyzed ${count} question${count === 1 ? "" : "s"}.`
             : "The photo was read, but no reading questions were found.",
         passage_text: payload.passage_text,
-        summary_burmese: payload.summary_burmese,
+        reading_details_burmese: payload.reading_details_burmese,
         intent_burmese: payload.intent_burmese,
+        traps: payload.traps,
         glossary: payload.glossary,
         questions: payload.questions,
         rawText: result.rawText,
@@ -242,9 +249,11 @@ export async function POST(request: Request) {
       ok: false,
       error: timedOut
         ? "Gemini timed out on this reading page. Try a clearer crop, then retry."
-        : shouldTryNextDokaiModel(lastMessage)
-          ? "Gemini is busy right now. Try again in a moment."
-          : `Gemini could not analyze the reading passage. ${safeMessage(lastMessage)}`,
+        : isGeminiQuotaError(lastMessage)
+          ? "Gemini's free quota is used up for now. Wait a minute, then try again."
+          : shouldTryNextDokaiModel(lastMessage)
+            ? "Gemini is busy right now. Try again in a moment."
+            : `Gemini could not analyze the reading passage. ${safeMessage(lastMessage)}`,
     },
     503,
   );

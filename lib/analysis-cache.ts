@@ -41,8 +41,8 @@ export type AnalysisCacheKind =
   | "grammar"
   | "script-text"
   | "script-image"
-  | "dokai-image"
-  | "dokai-text";
+  | "dokai-image-kanji"
+  | "dokai-text-kanji";
 
 type CacheIndexItem = { key: string; savedAt: number; kind: AnalysisCacheKind };
 

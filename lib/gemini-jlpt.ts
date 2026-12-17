@@ -655,8 +655,16 @@ export function isGeminiAuthError(message: string): boolean {
   );
 }
 
+/** Free-tier or per-model quota. Another model on the same key can still answer. */
+export function isGeminiQuotaError(message: string): boolean {
+  return /exceeded your current quota|quota exceeded|rate limit|too many requests|resource exhausted|resource_exhausted/i.test(
+    message,
+  );
+}
+
 export function isGeminiBillingError(message: string): boolean {
-  return /payment required|credit balance|billing account|quota.*bill/i.test(message);
+  if (isGeminiQuotaError(message)) return false;
+  return /payment required|credit balance|billing account/i.test(message);
 }
 
 export function isNetworkOrTimeoutError(message: string): boolean {
@@ -667,7 +675,7 @@ export function isNetworkOrTimeoutError(message: string): boolean {
 
 export function shouldTryNextJlptModel(message: string): boolean {
   if (isGeminiAuthError(message) || isGeminiBillingError(message)) return false;
-  if (isNetworkOrTimeoutError(message)) return true;
+  if (isNetworkOrTimeoutError(message) || isGeminiQuotaError(message)) return true;
   return /not found|not supported|unknown model|does not exist|no longer available|not available|high demand|try again later|overloaded|unavailable|resource exhausted|currently experiencing|429|500|503|504/i.test(
     message,
   );
