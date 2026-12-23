@@ -1,4 +1,5 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
+import { fetchGeminiRoute } from "@/lib/client-gemini-fetch";
 import type { GrammarQuestion } from "@/src/constants/grammarPrompt";
 
 export type GrammarAnalyzeSuccess = {
@@ -70,7 +71,7 @@ export async function requestGrammarAnalyze(
   const form = new FormData();
   form.append("image", blob, "grammar-page.jpg");
 
-  const response = await fetch("/api/analyze-grammar", {
+  const response = await fetchGeminiRoute("/api/analyze-grammar", {
     method: "POST",
     body: form,
     signal,
@@ -96,7 +97,7 @@ export async function requestGrammarAnalyzeText(
     };
   }
 
-  const response = await fetch("/api/analyze-grammar", {
+  const response = await fetchGeminiRoute("/api/analyze-grammar", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ textInput }),

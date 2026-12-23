@@ -10,17 +10,33 @@ import { AnalyzerPageHeader } from "@/components/analyzer-page-header";
 import { GoiDrawer } from "@/components/goi-drawer";
 import { ScriptContentCard } from "@/components/script-content-card";
 import { ScriptGrammarCard } from "@/components/script-grammar-card";
+import {
+  ScriptPdfReadyPanel,
+  ScriptTranslateResult,
+  type PreparedListeningPdf,
+} from "@/components/script-pdf-translate";
 import { ScriptVocabCard } from "@/components/script-vocab-card";
 import { Button } from "@/components/ui/button";
 import { useDecks } from "@/hooks/use-decks";
 import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
 import { requestScriptAnalyze, requestScriptAnalyzeImage } from "@/lib/client-script";
+import { asTranslatePayload, requestScriptTranslatePage } from "@/lib/client-script-translate";
+import { downloadScriptTranslatePdf } from "@/lib/export-script-translate-pdf";
+import { isPdfFile, readListeningPdf, type ListeningPdfDocument } from "@/lib/read-listening-pdf";
+import {
+  extractedTextLooksLikeListeningScript,
+  hasListeningScriptContent,
+  mergeTranslatePages,
+  pageHasScriptText,
+  pageTranslationNeedsRetry,
+} from "@/lib/script-translate-sheet";
 import { UI } from "@/src/constants/uiCopy";
 import { createDeck } from "@/lib/decks";
 import { datedDeckName } from "@/lib/format";
 import { fileToJpegBase64ForJlpt } from "@/lib/prepare-image";
 import { scriptGrammarToRows, scriptVocabToRows } from "@/lib/script-to-goi";
 import type { ScriptGrammarItem, ScriptVocabItem } from "@/src/constants/scriptPrompt";
+import type { ScriptTranslateLine } from "@/src/constants/scriptTranslatePrompt";
 import type { VocabRow } from "@/lib/types";
 
 type ResultTab = "vocabulary" | "grammar";
@@ -64,7 +80,15 @@ export function ScriptAnalyzer() {
   const [dragging, setDragging] = useState(false);
   const [scriptText, setScriptText] = useState("");
   const [prepared, setPrepared] = useState<PreparedScriptImage | null>(null);
+  const [preparedPdf, setPreparedPdf] = useState<(PreparedListeningPdf & { pages: ListeningPdfDocument["pages"] }) | null>(
+    null,
+  );
   const [analyzing, setAnalyzing] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translateProgress, setTranslateProgress] = useState("");
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [translateTitle, setTranslateTitle] = useState("");
+  const [translateLines, setTranslateLines] = useState<ScriptTranslateLine[]>([]);
   const [saving, setSaving] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [goiOpen, setGoiOpen] = useState(false);
@@ -93,6 +117,9 @@ export function ScriptAnalyzer() {
     setAnswerAnalysisBurmese("");
     setVocabulary([]);
     setGrammar([]);
+    setTranslateTitle("");
+    setTranslateLines([]);
+    setTranslateProgress("");
   }
 
   async function takeFile(next: File | null) {
@@ -102,6 +129,24 @@ export function ScriptAnalyzer() {
     setScriptText("");
     setInputMode("image");
 
+    if (isPdfFile(next)) {
+      setPrepared(null);
+      try {
+        const pdf = await readListeningPdf(next);
+        setPreparedPdf({
+          name: pdf.name,
+          pageCount: pdf.pageCount,
+          previewUrl: pdf.previewUrl,
+          pages: pdf.pages,
+        });
+      } catch (caught) {
+        setPreparedPdf(null);
+        setError(caught instanceof Error ? caught.message : "This PDF couldn't be opened.");
+      }
+      return;
+    }
+
+    setPreparedPdf(null);
     try {
       const nextPrepared = await fileToJpegBase64ForJlpt(next);
       setPrepared(nextPrepared);
@@ -122,6 +167,7 @@ export function ScriptAnalyzer() {
       setScriptText("");
     } else {
       setPrepared(null);
+      setPreparedPdf(null);
     }
     setInputMode(next);
   }
@@ -130,7 +176,10 @@ export function ScriptAnalyzer() {
     abortRef.current?.abort();
     setScriptText("");
     setPrepared(null);
+    setPreparedPdf(null);
     setAnalyzing(false);
+    setTranslating(false);
+    setExportingPdf(false);
     setError(null);
     clearResults();
     setDragging(false);
@@ -138,6 +187,104 @@ export function ScriptAnalyzer() {
 
   function startNewAnalysis() {
     clearSelection();
+  }
+
+  async function translatePageOrNull(
+    input: { pageText?: string; imageBase64?: string; mimeType?: string },
+    signal: AbortSignal,
+  ) {
+    try {
+      return await requestScriptTranslatePage(input, signal);
+    } catch (caught) {
+      if (signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) throw caught;
+      return null;
+    }
+  }
+
+  async function translatePdf() {
+    if (!preparedPdf || translating) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError(null);
+    clearResults();
+    setTranslating(true);
+    try {
+      if (extractedTextLooksLikeListeningScript(preparedPdf.pages) === false) {
+        throw new Error("That PDF has no listening script content.");
+      }
+      const pages = [];
+      for (let index = 0; index < preparedPdf.pages.length; index += 1) {
+        const page = preparedPdf.pages[index];
+        if (!page) continue;
+        setTranslateProgress(`Translating page ${index + 1} of ${preparedPdf.pages.length}…`);
+        const imageInput = page.imageBase64
+          ? { imageBase64: page.imageBase64, mimeType: page.mimeType || "image/jpeg" }
+          : null;
+        const textInput = page.text.trim() ? { pageText: page.text } : null;
+        const preferImage = Boolean(imageInput && !pageHasScriptText(page.text));
+        const firstInput = preferImage && imageInput ? imageInput : textInput || imageInput;
+        let result = firstInput ? await translatePageOrNull(firstInput, controller.signal) : null;
+        if (controller.signal.aborted) return;
+        const needsImageRetry =
+          Boolean(imageInput) &&
+          (!result || result.lines.length === 0 || pageTranslationNeedsRetry(result));
+        if (needsImageRetry && imageInput && firstInput !== imageInput) {
+          result = await translatePageOrNull(imageInput, controller.signal);
+          if (controller.signal.aborted) return;
+        }
+        if ((!result || pageTranslationNeedsRetry(result)) && firstInput) {
+          result = await translatePageOrNull(imageInput || firstInput, controller.signal);
+          if (controller.signal.aborted) return;
+        }
+        if (!result) {
+          throw new Error(`Page ${index + 1} couldn't be translated.`);
+        }
+        pages.push(asTranslatePayload(result));
+      }
+      const merged = mergeTranslatePages(pages, preparedPdf.name.replace(/\.pdf$/i, ""));
+      if (!hasListeningScriptContent(merged.lines)) {
+        throw new Error("That PDF has no listening script content.");
+      }
+      setTranslateTitle(merged.title);
+      setTranslateLines(merged.lines);
+      try {
+        await downloadScriptTranslatePdf({
+          title: merged.title,
+          sourceName: preparedPdf.name,
+          lines: merged.lines,
+        });
+        toast.success("Translated PDF downloaded");
+      } catch (downloadError) {
+        toast.error(downloadError instanceof Error ? downloadError.message : "Couldn't export the PDF.");
+      }
+    } catch (caught) {
+      if (controller.signal.aborted || (caught instanceof DOMException && caught.name === "AbortError")) return;
+      clearResults();
+      setError(caught instanceof Error ? caught.message : "The script PDF couldn't be translated.");
+    } finally {
+      if (!controller.signal.aborted) {
+        setTranslating(false);
+        setTranslateProgress("");
+      }
+    }
+  }
+
+  async function downloadTranslatedPdf() {
+    if (!preparedPdf || !hasListeningScriptContent(translateLines) || exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await downloadScriptTranslatePdf({
+        title: translateTitle,
+        sourceName: preparedPdf.name,
+        lines: translateLines,
+      });
+      toast.success("Translated PDF downloaded");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "Couldn't export the PDF.");
+    } finally {
+      setExportingPdf(false);
+    }
   }
 
   async function analyze() {
@@ -233,7 +380,9 @@ export function ScriptAnalyzer() {
     }
   }
 
+  const hasTranslateResults = translateLines.length > 0;
   const hasResults =
+    hasTranslateResults ||
     extractedScript.length > 0 ||
     translationBurmese.length > 0 ||
     questionText.length > 0 ||
@@ -256,7 +405,18 @@ export function ScriptAnalyzer() {
       <main className="mx-auto w-full max-w-4xl space-y-4 px-4 pt-5 pb-6 sm:space-y-5 sm:px-6 sm:pt-7 sm:pb-8">
         <GeminiKeyNotice />
 
-        {showInput ? (
+        {showInput && preparedPdf ? (
+          <ScriptPdfReadyPanel
+            pdf={preparedPdf}
+            translating={translating}
+            progress={translateProgress}
+            geminiReady={geminiReady === true}
+            onClear={clearSelection}
+            onTranslate={() => void translatePdf()}
+          />
+        ) : null}
+
+        {showInput && !preparedPdf ? (
           <AnalyzerInputPanel
             mode={inputMode}
             onModeChange={switchMode}
@@ -269,6 +429,7 @@ export function ScriptAnalyzer() {
             maxTextChars={MAX_SCRIPT_CHARS}
             imageHint={UI.hints.scriptImage}
             imageAlt={UI.hints.scriptImageAlt}
+            dropTitle="Drop an image or PDF here"
             textTitle={UI.hints.scriptTextTitle}
             textHint={UI.hints.scriptTextHint}
             textPlaceholder={"男：すみません、駅までの行き方を教えていただけますか。\n女：はい。この道をまっすぐ行って、二つ目の信号を右に曲がってください。"}
@@ -301,7 +462,7 @@ export function ScriptAnalyzer() {
         <input
           ref={imageRef}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif"
+          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,.pdf"
           className="sr-only"
           onChange={(event) => {
             void takeFile(event.target.files?.[0] ?? null);
@@ -324,7 +485,21 @@ export function ScriptAnalyzer() {
           <AnalysisSkeleton label="Extracting vocabulary & grammar…" cards={4} variant="vocab-grid" />
         ) : null}
 
-        {hasResults ? (
+        {translating && !hasResults ? (
+          <AnalysisSkeleton label={translateProgress || "Translating script PDF…"} cards={3} variant="vocab-grid" />
+        ) : null}
+
+        {hasTranslateResults ? (
+          <ScriptTranslateResult
+            title={translateTitle}
+            lines={translateLines}
+            exporting={exportingPdf}
+            onNew={startNewAnalysis}
+            onDownload={() => void downloadTranslatedPdf()}
+          />
+        ) : null}
+
+        {hasResults && !hasTranslateResults ? (
           <section className="space-y-3 sm:space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">

@@ -14,6 +14,11 @@ test("strips Thai and mixed Thai–Myanmar tokens like သัပတ", () => {
   assert.equal(stripForeignGlosses("သတင်းစာ"), "သတင်းစာ");
 });
 
+test("strips Arabic leftovers mixed into Myanmar", () => {
+  assert.equal(stripForeignGlosses("အجهအလွန်ကြိုးစား").includes("ج"), false);
+  assert.match(stripForeignGlosses("အجهအလွန်ကြိုးစား"), /အလွန်ကြိုးစား/);
+});
+
 test("strips Korean glosses", () => {
   assert.match(stripForeignGlosses("뿐만 아니라 / ထို့အပြင်"), /ထို့အပြင်/);
   assert.equal(stripForeignGlosses("뿐만 아니라 / ထို့အပြင်").includes("뿐만"), false);

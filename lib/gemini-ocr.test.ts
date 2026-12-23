@@ -115,7 +115,7 @@ test("falls through to another Flash model when one is at capacity", () => {
   assert.deepEqual(geminiModelChain(undefined).slice(0, 3), [
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-3.5-flash",
+    "gemini-3-flash-preview",
   ]);
   assert.equal(geminiModelChain("gemini-3.7-flash").filter((model) => model === "gemini-3.7-flash").length, 1);
   assert.equal(

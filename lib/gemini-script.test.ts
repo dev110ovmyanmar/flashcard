@@ -42,6 +42,11 @@ const SAMPLE = {
 test("defaults script model chain", () => {
   assert.equal(SCRIPT_DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite");
   assert.equal(scriptGeminiModelChain(undefined)[0], "gemini-3.5-flash-lite");
+  assert.deepEqual(scriptGeminiModelChain(undefined).slice(0, 3), [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
+  ]);
   assert.ok(scriptGeminiModelChain("gemini-3.5-flash")[0] === "gemini-3.5-flash");
 });
 

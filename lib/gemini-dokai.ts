@@ -18,11 +18,14 @@ import {
   normalizeImageMimeType,
   shouldTryNextJlptModel,
 } from "@/lib/gemini-jlpt";
+import { withGeminiTransientRetry } from "@/lib/gemini-retry";
 
 export const DOKAI_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 export const DOKAI_GEMINI_FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-3.5-flash",
   "gemini-3.8-flash",
 ] as const;
@@ -173,17 +176,19 @@ export async function callDokaiSnapGenerateContent(options: {
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model,
-      contents: [{ role: "user", parts }],
-      config: {
-        temperature: 0.2,
-        maxOutputTokens: DOKAI_MAX_OUTPUT_TOKENS,
-        responseMimeType: "application/json",
-        ...(structured ? { responseSchema: DOKAI_SNAP_RESPONSE_SCHEMA } : {}),
-        httpOptions: { timeout: REQUEST_TIMEOUT_MS },
-      },
-    });
+    const response = await withGeminiTransientRetry("Gemini Dokai", () =>
+      ai.models.generateContent({
+        model,
+        contents: [{ role: "user", parts }],
+        config: {
+          temperature: 0.2,
+          maxOutputTokens: DOKAI_MAX_OUTPUT_TOKENS,
+          responseMimeType: "application/json",
+          ...(structured ? { responseSchema: DOKAI_SNAP_RESPONSE_SCHEMA } : {}),
+          httpOptions: { timeout: REQUEST_TIMEOUT_MS },
+        },
+      }),
+    );
 
     const rawText = typeof response.text === "string" ? response.text : "";
     const parsed = dokaiSnapFromGemini(rawText || response);
@@ -455,20 +460,24 @@ function dokaiSdkErrorMessage(error: unknown): string {
     if (/abort/i.test(raw)) {
       return `Gemini request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. Try a clearer crop, then retry.`;
     }
-    return raw.slice(0, 400);
+    return raw.slice(0, 800);
   }
   if (!isRecord(error)) return "Gemini request failed.";
   const nested = isRecord(error.error) ? error.error : null;
   const name = typeof error.name === "string" ? error.name : "";
+  const status = typeof error.status === "number" ? error.status : undefined;
   const message =
     textValue(error.message) ??
     textValue(nested?.message) ??
-    (typeof error.status === "number" ? `Gemini returned ${error.status}` : undefined) ??
+    (status != null ? `Gemini returned ${status}` : undefined) ??
     "Gemini request failed.";
   if (name === "AbortError" || /abort/i.test(message)) {
     return `Gemini request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. Try a clearer crop, then retry.`;
   }
-  return message.slice(0, 400);
+  if (status != null && !message.includes(String(status))) {
+    return `${message} (${status})`.slice(0, 800);
+  }
+  return message.slice(0, 800);
 }
 
 function extractText(payload: Record<string, unknown>): string {

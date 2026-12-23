@@ -50,6 +50,7 @@ type AnalyzerInputPanelProps = {
   maxTextChars: number;
   imageHint: string;
   imageAlt: string;
+  dropTitle?: string;
   textTitle: string;
   textHint: string;
   textPlaceholder: string;
@@ -76,6 +77,7 @@ export function AnalyzerInputPanel({
   maxTextChars,
   imageHint,
   imageAlt,
+  dropTitle,
   textTitle,
   textHint,
   textPlaceholder,
@@ -141,7 +143,7 @@ export function AnalyzerInputPanel({
                 <ImagePlus className="size-5" />
               </div>
               <p className="mt-3 text-sm font-medium tracking-tight text-foreground">
-                {UI.input.dropImage}
+                {dropTitle || UI.input.dropImage}
               </p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">{imageHint}</p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">

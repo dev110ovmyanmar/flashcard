@@ -8,6 +8,7 @@ import {
   type JlptQuestion,
 } from "@/src/constants/jlptPrompt";
 import { stripForeignGlosses } from "@/lib/clean-burmese";
+import { GEMINI_TRANSIENT_ATTEMPTS, waitForGeminiRetry } from "@/lib/gemini-retry";
 import { splitIncorrectReasonBody } from "@/lib/grammar-format";
 import { primaryMeaning } from "@/lib/jlpt-to-goi";
 
@@ -17,6 +18,8 @@ export const JLPT_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 /** Fallbacks when the preferred model is missing, busy, or unavailable. */
 export const JLPT_GEMINI_FALLBACK_MODELS = [
   "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-3.8-flash",
   "gemini-3.5-flash",
 ] as const;
@@ -435,46 +438,68 @@ async function postJlptGenerateContent(options: {
     }),
   );
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (error) {
-    const diagnosed = diagnoseFetchFailure(error, apiKey);
-    console.error("[Gemini JLPT] fetch failed", {
-      model,
-      kind: diagnosed.kind,
-      message: diagnosed.message,
-      cause: causeSummary(error),
-    });
-    return { ok: false, error: diagnosed.message, model, kind: diagnosed.kind };
+  let lastHttpFailure: JlptGeminiCallResult | null = null;
+  for (let attempt = 0; attempt < GEMINI_TRANSIENT_ATTEMPTS; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const diagnosed = diagnoseFetchFailure(error, apiKey);
+      console.error("[Gemini JLPT] fetch failed", {
+        model,
+        kind: diagnosed.kind,
+        message: diagnosed.message,
+        cause: causeSummary(error),
+      });
+      if (diagnosed.kind === "network" && (await waitForGeminiRetry(attempt, diagnosed.message))) {
+        continue;
+      }
+      return { ok: false, error: diagnosed.message, model, kind: diagnosed.kind };
+    }
+
+    const rawBody = await response.text();
+    let payload: unknown = null;
+    try {
+      payload = rawBody.trim() ? (JSON.parse(rawBody) as unknown) : null;
+    } catch {
+      payload = rawBody;
+    }
+
+    if (!response.ok) {
+      const message = geminiHttpErrorMessage(payload, response.status, rawBody);
+      const kind = classifyHttpError(response.status, message);
+      console.error("[Gemini JLPT] HTTP error", {
+        model,
+        status: response.status,
+        statusText: response.statusText,
+        kind,
+        message,
+        bodySnippet: rawBody.slice(0, 800),
+      });
+      lastHttpFailure = { ok: false, error: message, model, kind };
+      if (kind === "http" && (await waitForGeminiRetry(attempt, `${message} ${rawBody}`, response.status))) {
+        continue;
+      }
+      return lastHttpFailure;
+    }
+
+    return finishJlptResponse({ model, payload, rawBody });
   }
 
-  const rawBody = await response.text();
-  let payload: unknown = null;
-  try {
-    payload = rawBody.trim() ? (JSON.parse(rawBody) as unknown) : null;
-  } catch {
-    payload = rawBody;
-  }
+  return lastHttpFailure ?? { ok: false, error: "Gemini request failed.", model, kind: "http" };
+}
 
-  if (!response.ok) {
-    const message = geminiHttpErrorMessage(payload, response.status, rawBody);
-    const kind = classifyHttpError(response.status, message);
-    console.error("[Gemini JLPT] HTTP error", {
-      model,
-      status: response.status,
-      statusText: response.statusText,
-      kind,
-      message,
-      bodySnippet: rawBody.slice(0, 800),
-    });
-    return { ok: false, error: message, model, kind };
-  }
+function finishJlptResponse(options: {
+  model: string;
+  payload: unknown;
+  rawBody: string;
+}): JlptGeminiCallResult {
+  const { model, payload, rawBody } = options;
 
   const finishReason = extractFinishReason(payload);
   const truncatedByModel = isTruncationFinishReason(finishReason);
@@ -676,7 +701,7 @@ export function isNetworkOrTimeoutError(message: string): boolean {
 export function shouldTryNextJlptModel(message: string): boolean {
   if (isGeminiAuthError(message) || isGeminiBillingError(message)) return false;
   if (isNetworkOrTimeoutError(message) || isGeminiQuotaError(message)) return true;
-  return /not found|not supported|unknown model|does not exist|no longer available|not available|high demand|try again later|overloaded|unavailable|resource exhausted|currently experiencing|429|500|503|504/i.test(
+  return /not found|not supported|unknown model|does not exist|no longer available|not available to new users|high demand|try again later|overloaded|unavailable|resource exhausted|currently experiencing|429|500|503|504/i.test(
     message,
   );
 }

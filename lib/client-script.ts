@@ -1,4 +1,5 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
+import { fetchGeminiRoute } from "@/lib/client-gemini-fetch";
 import type { ScriptGrammarItem, ScriptVocabItem } from "@/src/constants/scriptPrompt";
 
 export type ScriptAnalyzeSuccess = {
@@ -102,7 +103,7 @@ export async function requestScriptAnalyze(
     });
   }
 
-  const response = await fetch("/api/analyze-script", {
+  const response = await fetchGeminiRoute("/api/analyze-script", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ scriptText }),
@@ -129,7 +130,7 @@ export async function requestScriptAnalyzeImage(
     });
   }
 
-  const response = await fetch("/api/analyze-script", {
+  const response = await fetchGeminiRoute("/api/analyze-script", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ imageBase64, mimeType }),

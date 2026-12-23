@@ -3,6 +3,7 @@ import {
   cleanImageBase64,
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   jlptGeminiModelChain,
   JLPT_MAX_TEXT_CHARS,
@@ -252,9 +253,11 @@ export async function POST(request: Request) {
       ok: false,
       error: networkish
         ? safeMessage(lastMessage)
-        : shouldTryNextJlptModel(lastMessage)
-          ? "Gemini is busy right now. Try again in a moment."
-          : `Gemini could not analyze the paper. ${safeMessage(lastMessage)}`,
+        : isGeminiQuotaError(lastMessage)
+          ? "Gemini's free quota is used up for now. Wait a minute, then try again."
+          : shouldTryNextJlptModel(lastMessage)
+            ? "Gemini is busy right now. Try again in a moment."
+            : `Gemini could not analyze the paper. ${safeMessage(lastMessage)}`,
     },
     503,
   );
