@@ -10,6 +10,7 @@ export const UI = {
     grammar: "Grammar",
     script: "Script",
     dokai: "Dokai",
+    memorize: "Kanji",
     aria: "Navigation",
   },
   input: {
@@ -102,6 +103,16 @@ export const UI = {
     grammar: "Grammar",
     script: "Script",
     dokai: "Dokai",
+    memorize: "Kanji",
+  },
+  memorize: {
+    placeholder: "ကန်ဂျီ ရိုက်ထည့်ပါ",
+    submit: "ခွဲခြမ်းပါ",
+    loading: "ခွဲခြမ်းနေသည်…",
+    radicals: "အစိတ်အပိုင်းများ",
+    story: "အလွယ်မှတ်နည်းပုံပြင်",
+    recent: "မကြာသေးမီ",
+    cacheLoaded: "သိမ်းထားသည်မှ ဖွင့်သည်",
   },
 } as const;
 

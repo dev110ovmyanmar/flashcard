@@ -10,6 +10,7 @@ function tabFromPath(pathname: string): AppBottomTab | null {
   if (pathname.startsWith("/grammar-analyzer")) return "grammar";
   if (pathname.startsWith("/script-analyzer")) return "script";
   if (pathname.startsWith("/dokai-analyzer")) return "dokai";
+  if (pathname.startsWith("/memorize")) return "memorize";
   return null;
 }
 

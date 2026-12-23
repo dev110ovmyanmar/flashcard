@@ -4,6 +4,7 @@ import { DatabaseZap } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { clearAnalysisCache } from "@/lib/analysis-cache";
+import { clearKanjiMnemonicStore } from "@/lib/kanji-mnemonic-store";
 
 export function ClearCacheButton() {
   return (
@@ -15,7 +16,7 @@ export function ClearCacheButton() {
       aria-label="Clear analysis cache"
       title="Clear cache"
       onClick={() => {
-        const cleared = clearAnalysisCache();
+        const cleared = clearAnalysisCache() + clearKanjiMnemonicStore();
         if (cleared === 0) {
           toast.message("Cache is already empty");
           return;

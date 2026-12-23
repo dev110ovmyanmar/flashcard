@@ -1,11 +1,11 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { BookOpenText, Layers, ScanText, ScrollText, Sparkles } from "lucide-react";
+import { BookOpenText, Layers, PenLine, ScanText, ScrollText, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { UI } from "@/src/constants/uiCopy";
 
-export type AppBottomTab = "decks" | "vocab" | "grammar" | "script" | "dokai";
+export type AppBottomTab = "decks" | "vocab" | "grammar" | "script" | "dokai" | "memorize";
 
 const EASE_SMOOTH: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -20,6 +20,7 @@ const TABS: Array<{
   { id: "grammar", href: "/grammar-analyzer", label: UI.nav.grammar, icon: BookOpenText },
   { id: "script", href: "/script-analyzer", label: UI.nav.script, icon: ScrollText },
   { id: "dokai", href: "/dokai-analyzer", label: UI.nav.dokai, icon: ScanText },
+  { id: "memorize", href: "/memorize", label: UI.nav.memorize, icon: PenLine },
 ];
 
 /**
@@ -49,7 +50,7 @@ export function AppBottomNav({ active }: { active: AppBottomTab }) {
               aria-current={isActive ? "page" : undefined}
               className={[
                 "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5",
-                "text-[10px] font-medium leading-none tracking-tight",
+                "text-[9px] font-medium leading-none tracking-tight",
                 "transition-colors duration-300 ease-out",
                 "active:scale-[0.97]",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",

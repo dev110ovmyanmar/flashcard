@@ -7,6 +7,7 @@ import {
   Loader2,
   Merge,
   Pencil,
+  PenLine,
   Plus,
   ScanText,
   ScrollText,
@@ -114,6 +115,10 @@ export function DeckLibrary({
           <Link href="/dokai-analyzer" className={modePill}>
             <ScanText aria-hidden />
             Dokai
+          </Link>
+          <Link href="/memorize" className={modePill}>
+            <PenLine aria-hidden />
+            Kanji
           </Link>
         </nav>
 
