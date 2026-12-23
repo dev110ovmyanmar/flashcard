@@ -1,4 +1,5 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
+import { fetchGeminiRoute } from "@/lib/client-gemini-fetch";
 import type { OcrSuccess } from "@/lib/types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -32,7 +33,7 @@ export async function requestOcr(
     };
   }
 
-  const response = await fetch("/api/ocr", {
+  const response = await fetchGeminiRoute("/api/ocr", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ imageBase64, mimeType }),

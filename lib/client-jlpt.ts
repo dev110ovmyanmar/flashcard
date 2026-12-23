@@ -1,4 +1,5 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
+import { fetchGeminiRoute } from "@/lib/client-gemini-fetch";
 import type { JlptQuestion } from "@/src/constants/jlptPrompt";
 
 export type JlptAnalyzeSuccess = {
@@ -62,7 +63,7 @@ export async function requestJlptAnalyze(
     };
   }
 
-  const response = await fetch("/api/analyze-jlpt", {
+  const response = await fetchGeminiRoute("/api/analyze-jlpt", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ imageBase64, mimeType }),
@@ -89,7 +90,7 @@ export async function requestJlptAnalyzeText(
     };
   }
 
-  const response = await fetch("/api/analyze-jlpt", {
+  const response = await fetchGeminiRoute("/api/analyze-jlpt", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ textInput }),

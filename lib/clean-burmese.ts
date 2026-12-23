@@ -99,6 +99,8 @@ export function stripForeignGlosses(text: string): string {
           .replace(/[\u0980-\u09FF]+/gu, "")
           // Hebrew (remaining runs after ဥပမာ normalize)
           .replace(/[\u0590-\u05FF]+/g, "")
+          // Arabic leftovers mixed into Myanmar, e.g. အجه
+          .replace(/[\u0600-\u06FF]+/g, "")
           // Khmer
           .replace(/[\u1780-\u17FF\u19E0-\u19FF]+/g, "")
           // Lao

@@ -1,4 +1,5 @@
 import { getAnalysisCache, setAnalysisCache } from "@/lib/analysis-cache";
+import { fetchGeminiRoute } from "@/lib/client-gemini-fetch";
 import type { DokaiGlossaryEntry, DokaiQuestion, DokaiTrap } from "@/src/constants/dokaiPrompt";
 
 export type DokaiAnalyzeSuccess = {
@@ -89,7 +90,7 @@ export async function requestDokaiAnalyzeImage(
   const form = new FormData();
   form.append("image", blob, "dokai-page.jpg");
 
-  const response = await fetch("/api/analyze-dokai", {
+  const response = await fetchGeminiRoute("/api/analyze-dokai", {
     method: "POST",
     body: form,
     signal,
@@ -114,7 +115,7 @@ export async function requestDokaiAnalyzeText(
     });
   }
 
-  const response = await fetch("/api/analyze-dokai", {
+  const response = await fetchGeminiRoute("/api/analyze-dokai", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ textInput }),

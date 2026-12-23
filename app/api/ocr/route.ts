@@ -7,6 +7,7 @@ import {
   shouldTryNextModel,
   type GeminiAttempt,
 } from "@/lib/gemini-ocr";
+import { waitForGeminiRetry } from "@/lib/gemini-retry";
 import { parseVocabLines } from "@/lib/parse-vocab";
 import { MOCK_TEXTBOOK_PAGE } from "@/lib/sample-data";
 import type { OcrFailure, OcrSuccess } from "@/lib/types";
@@ -143,6 +144,12 @@ export async function POST(request: Request) {
           }
           if (next === "stop") {
             return json({ ok: false, error: `Gemini could not read the page. ${safeMessage(message)}` }, 502);
+          }
+          if (
+            next === "next-model" &&
+            (await waitForGeminiRetry(tryIndex, message, response.status))
+          ) {
+            continue;
           }
           attempt = next;
           continue;

@@ -104,8 +104,8 @@ test("defaults to gemini-3.5-flash-lite and keeps supported fallbacks", () => {
   assert.equal(jlptGeminiModelName(undefined), "gemini-3.5-flash-lite");
   assert.deepEqual(jlptGeminiModelChain(undefined).slice(0, 3), [
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3-flash-preview",
   ]);
 });
 

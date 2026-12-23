@@ -8,6 +8,7 @@ import {
   cleanImageBase64,
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   isStructuredOutputError,
   normalizeImageMimeType,
@@ -284,9 +285,11 @@ export async function POST(request: Request) {
       ok: false,
       error: networkish
         ? safeMessage(lastMessage)
-        : shouldTryNextScriptModel(lastMessage)
-          ? "Gemini is busy right now. Try again in a moment."
-          : `Gemini could not analyze the script. ${safeMessage(lastMessage)}`,
+        : isGeminiQuotaError(lastMessage)
+          ? "Gemini's free quota is used up for now. Wait a minute, then try again."
+          : shouldTryNextScriptModel(lastMessage)
+            ? "Gemini is busy right now. Try again in a moment."
+            : `Gemini could not analyze the script. ${safeMessage(lastMessage)}`,
     },
     503,
   );

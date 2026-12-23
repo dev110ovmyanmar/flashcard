@@ -8,7 +8,7 @@ const PREFIX = "sumi-analysis:v2:";
 /** Older prefixes — wiped whenever we touch storage so nothing lingers overnight. */
 const LEGACY_PREFIXES = ["sumi-analysis:v1:"] as const;
 const INDEX_KEY = `${PREFIX}index`;
-const MAX_ENTRIES = 24;
+const MAX_ENTRIES = 48;
 const MAX_VALUE_CHARS = 1_200_000;
 
 function sameLocalDay(a: number, b: number): boolean {
@@ -41,6 +41,7 @@ export type AnalysisCacheKind =
   | "grammar"
   | "script-text"
   | "script-image"
+  | "script-translate"
   | "dokai-image-kanji"
   | "dokai-text-kanji";
 

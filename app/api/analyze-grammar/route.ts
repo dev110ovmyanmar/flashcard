@@ -5,6 +5,7 @@ import {
   GRAMMAR_MAX_TEXT_CHARS,
   isGeminiAuthError,
   isGeminiBillingError,
+  isGeminiQuotaError,
   isNetworkOrTimeoutError,
   normalizeGrammarTextInput,
   normalizeImageMimeType,
@@ -260,9 +261,11 @@ export async function POST(request: Request) {
           : "Gemini timed out on this grammar page. Try a clearer crop or fewer questions, then retry."
         : networkish
           ? safeMessage(lastMessage)
-          : shouldTryNextGrammarModel(lastMessage)
-            ? "Gemini is busy right now. Try again in a moment."
-            : `Gemini could not analyze the grammar page. ${safeMessage(lastMessage)}`,
+          : isGeminiQuotaError(lastMessage)
+            ? "Gemini's free quota is used up for now. Wait a minute, then try again."
+            : shouldTryNextGrammarModel(lastMessage)
+              ? "Gemini is busy right now. Try again in a moment."
+              : `Gemini could not analyze the grammar page. ${safeMessage(lastMessage)}`,
     },
     503,
   );
