@@ -4,6 +4,7 @@
  */
 
 import components from "@/lib/kanji-components.json";
+import { hanCharactersInWord } from "@/lib/kanji-char";
 import { KANJI_GLOSS } from "@/lib/kanji-gloss";
 import type { KanjiRadical } from "@/src/constants/kanjiMnemonicPrompt";
 
@@ -142,6 +143,19 @@ export function pinKanjiRadicals(kanji: string, radicals: KanjiRadical[]): Kanji
       symbol,
       meaningBurmese:
         RADICAL_MEANINGS[symbol] || matched?.meaningBurmese?.trim() || fallbackRadicalMeaning(symbol),
+    };
+  });
+}
+
+/** One kanji keeps its visible parts. A compound keeps each kanji in the word. */
+export function pinMnemonicRadicals(word: string, radicals: KanjiRadical[]): KanjiRadical[] {
+  const hans = hanCharactersInWord(word);
+  if (hans.length <= 1) return pinKanjiRadicals(hans[0] ?? word, radicals);
+  return hans.map((symbol) => {
+    const matched = radicals.find((radical) => radical.symbol === symbol);
+    return {
+      symbol,
+      meaningBurmese: matched?.meaningBurmese?.trim() || fallbackRadicalMeaning(symbol),
     };
   });
 }

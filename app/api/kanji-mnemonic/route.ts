@@ -1,6 +1,6 @@
 import {
   callKanjiMnemonicGenerateContent,
-  extractSingleKanji,
+  extractKanjiWord,
   isGeminiAuthError,
   isGeminiBillingError,
   isGeminiQuotaError,
@@ -34,11 +34,11 @@ async function readKanji(request: Request): Promise<{ ok: true; kanji: string } 
   try {
     body = await request.json();
   } catch {
-    return { ok: false, error: "Send one kanji as JSON.", status: 400 };
+    return { ok: false, error: "Send a kanji or word as JSON.", status: 400 };
   }
 
   if (typeof body !== "object" || body === null) {
-    return { ok: false, error: "Send one kanji as JSON.", status: 400 };
+    return { ok: false, error: "Send a kanji or word as JSON.", status: 400 };
   }
 
   const record = body as { kanji?: unknown; text?: unknown; textInput?: unknown };
@@ -50,9 +50,9 @@ async function readKanji(request: Request): Promise<{ ok: true; kanji: string } 
         : typeof record.textInput === "string"
           ? record.textInput
           : "";
-  const kanji = extractSingleKanji(raw);
+  const kanji = extractKanjiWord(raw);
   if (!kanji) {
-    return { ok: false, error: "Enter one kanji.", status: 400 };
+    return { ok: false, error: "Enter a kanji or a word that contains kanji.", status: 400 };
   }
   return { ok: true, kanji };
 }
@@ -129,8 +129,11 @@ export async function POST(request: Request) {
         kanji: result.payload.kanji,
         jlptLevel: result.payload.jlptLevel,
         meaningBurmese: result.payload.meaningBurmese,
+        kunyomi: result.payload.kunyomi,
+        onyomi: result.payload.onyomi,
+        compounds: result.payload.compounds,
         radicals: result.payload.radicals,
-        storyBurmese: result.payload.storyBurmese,
+        noteBurmese: result.payload.noteBurmese,
       };
       return json(payload);
     }

@@ -3,7 +3,7 @@ import {
   isKanjiMnemonicResponse,
   saveKanjiMnemonic,
 } from "@/lib/kanji-mnemonic-store";
-import { extractSingleKanji } from "@/lib/kanji-char";
+import { extractKanjiWord } from "@/lib/kanji-char";
 import type { KanjiMnemonicResponse } from "@/src/constants/kanjiMnemonicPrompt";
 
 export type KanjiMnemonicClientResult = KanjiMnemonicResponse & {
@@ -18,8 +18,8 @@ export async function requestKanjiMnemonic(
   rawKanji: string,
   signal?: AbortSignal,
 ): Promise<KanjiMnemonicClientResult> {
-  const kanji = extractSingleKanji(rawKanji);
-  if (!kanji) throw new Error("ကန်ဂျီ တစ်လုံးသာ ရိုက်ထည့်ပါ။");
+  const kanji = extractKanjiWord(rawKanji);
+  if (!kanji) throw new Error("ကန်ဂျီ သို့မဟုတ် ကန်ဂျီပါသော စကားလုံး ရိုက်ထည့်ပါ။");
 
   const cached = getSavedKanjiMnemonic(kanji);
   if (cached) return { ...cached, source: "cache" };

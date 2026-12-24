@@ -106,10 +106,11 @@ export const UI = {
     memorize: "Kanji",
   },
   memorize: {
-    placeholder: "ကန်ဂျီ ရိုက်ထည့်ပါ",
+    placeholder: "ကန်ဂျီ သို့မဟုတ် စကားလုံး ရိုက်ထည့်ပါ",
     submit: "ခွဲခြမ်းပါ",
     loading: "ခွဲခြမ်းနေသည်…",
     radicals: "အစိတ်အပိုင်းများ",
+    wordKanji: "ကန်ဂျီများ",
     story: "အလွယ်မှတ်နည်းပုံပြင်",
     recent: "မကြာသေးမီ",
     cacheLoaded: "သိမ်းထားသည်မှ ဖွင့်သည်",

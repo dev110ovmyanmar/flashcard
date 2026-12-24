@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AnalyzerPageHeader } from "@/components/analyzer-page-header";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
 import { requestKanjiMnemonic } from "@/lib/client-kanji-mnemonic";
-import { extractSingleKanji } from "@/lib/kanji-char";
+import { extractKanjiWord, isCompoundKanjiWord } from "@/lib/kanji-char";
 import {
   getKanjiMnemonicServerSnapshot,
   getKanjiMnemonicSnapshot,
@@ -36,6 +36,7 @@ function SectionLabel({ children }: { children: string }) {
 
 export function KanjiMemorizer() {
   const abortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const geminiReady = useGeminiStatus();
 
   const [input, setInput] = useState("");
@@ -55,9 +56,9 @@ export function KanjiMemorizer() {
   }, []);
 
   async function generate(raw: string) {
-    const kanji = extractSingleKanji(raw);
+    const kanji = extractKanjiWord(raw);
     if (!kanji) {
-      setError("ကန်ဂျီ တစ်လုံးသာ ရိုက်ထည့်ပါ။");
+      setError("ကန်ဂျီ သို့မဟုတ် ကန်ဂျီပါသော စကားလုံး ရိုက်ထည့်ပါ။");
       return;
     }
     if (loading) return;
@@ -75,8 +76,11 @@ export function KanjiMemorizer() {
         kanji: next.kanji,
         jlptLevel: next.jlptLevel,
         meaningBurmese: next.meaningBurmese,
+        kunyomi: next.kunyomi,
+        onyomi: next.onyomi,
+        compounds: next.compounds,
         radicals: next.radicals,
-        storyBurmese: next.storyBurmese,
+        noteBurmese: next.noteBurmese,
       });
       if (next.source === "cache") toast.message(UI.memorize.cacheLoaded);
     } catch (caught) {
@@ -95,7 +99,23 @@ export function KanjiMemorizer() {
     void generate(input);
   }
 
-  const canSubmit = Boolean(extractSingleKanji(input)) && !loading && geminiReady !== false;
+  function clearInput() {
+    setInput("");
+    setError(null);
+    inputRef.current?.focus();
+  }
+
+  const canSubmit = Boolean(extractKanjiWord(input)) && !loading && geminiReady !== false;
+  const readings = result ? [...result.kunyomi, ...result.onyomi] : [];
+  const wordLength = result ? [...result.kanji].length : 0;
+  const wordSizeClass =
+    wordLength <= 1
+      ? "text-7xl sm:text-8xl"
+      : wordLength <= 3
+        ? "text-6xl sm:text-7xl"
+        : "text-4xl sm:text-5xl";
+  const breakdownLabel =
+    result && isCompoundKanjiWord(result.kanji) ? UI.memorize.wordKanji : UI.memorize.radicals;
 
   return (
     <div className="flex min-h-full flex-col">
@@ -109,23 +129,37 @@ export function KanjiMemorizer() {
           className="glass space-y-3 rounded-2xl px-4 py-4 sm:px-5 sm:py-5"
         >
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              id="kanji-memorize-input"
-              value={input}
-              onChange={(event) => {
-                setInput(event.target.value);
-                setError(null);
-              }}
-              placeholder={UI.memorize.placeholder}
-              aria-label={UI.memorize.placeholder}
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              inputMode="text"
-              maxLength={8}
-              lang="ja"
-              className="h-12 rounded-xl border-border/70 bg-card/80 px-4 font-serif text-2xl tracking-wide"
-            />
+            <div className="relative min-w-0 flex-1">
+              <Input
+                ref={inputRef}
+                id="kanji-memorize-input"
+                value={input}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  setError(null);
+                }}
+                placeholder={UI.memorize.placeholder}
+                aria-label={UI.memorize.placeholder}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                inputMode="text"
+                maxLength={8}
+                lang="ja"
+                className="h-12 rounded-xl border-border/70 bg-card/80 px-4 pr-11 font-serif text-2xl tracking-wide"
+              />
+              {input ? (
+                <button
+                  type="button"
+                  onClick={clearInput}
+                  aria-label={UI.input.clear}
+                  title={UI.input.clear}
+                  className="absolute top-1/2 right-2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              ) : null}
+            </div>
             <Button
               type="submit"
               disabled={!canSubmit}
@@ -195,7 +229,7 @@ export function KanjiMemorizer() {
             ].join(" ")}
           >
             <div className="border-b border-border/40 px-5 py-6 text-center sm:px-7 sm:py-8 dark:border-white/[0.06]">
-              <p lang="ja" className="font-serif text-7xl leading-none tracking-tight text-foreground sm:text-8xl">
+              <p lang="ja" className={`font-serif leading-none tracking-tight text-foreground ${wordSizeClass}`}>
                 {result.kanji}
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -209,10 +243,15 @@ export function KanjiMemorizer() {
               >
                 {result.meaningBurmese}
               </p>
+              {readings.length > 0 ? (
+                <p lang="ja" className="mt-2 font-serif text-lg leading-8 text-muted-foreground sm:text-xl">
+                  {readings.join(" ・ ")}
+                </p>
+              ) : null}
             </div>
 
             <div className="space-y-3 px-4 py-5 sm:px-6">
-              <SectionLabel>{UI.memorize.radicals}</SectionLabel>
+              <SectionLabel>{breakdownLabel}</SectionLabel>
               <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
                 {result.radicals.map((radical, index) => (
                   <div key={`${radical.symbol}-${index}`} className="flex items-center gap-2">
@@ -249,7 +288,7 @@ export function KanjiMemorizer() {
                   lang="my"
                   className="mt-2 font-myanmar text-[15px] leading-[1.95] break-words whitespace-pre-wrap text-foreground/90"
                 >
-                  {result.storyBurmese}
+                  {result.noteBurmese}
                 </p>
               </div>
             </div>

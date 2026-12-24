@@ -1,16 +1,21 @@
 /**
- * Saved kanji radical mnemonics.
+ * Saved kanji memory notes.
  * Survives reloads so a generated card can be reopened without another Gemini call.
  */
 
-import type { KanjiMnemonicResponse, KanjiRadical } from "@/src/constants/kanjiMnemonicPrompt";
-import { extractSingleKanji } from "@/lib/kanji-char";
+import type {
+  KanjiCompound,
+  KanjiMnemonicResponse,
+  KanjiRadical,
+} from "@/src/constants/kanjiMnemonicPrompt";
+import { extractKanjiWord } from "@/lib/kanji-char";
 
-export const KANJI_MNEMONIC_STORAGE_KEY = "sumi.kanji-mnemonic.v4";
+export const KANJI_MNEMONIC_STORAGE_KEY = "sumi.kanji-mnemonic.v5";
 const LEGACY_STORAGE_KEYS = [
   "sumi.kanji-mnemonic.v1",
   "sumi.kanji-mnemonic.v2",
   "sumi.kanji-mnemonic.v3",
+  "sumi.kanji-mnemonic.v4",
 ] as const;
 const MAX_ITEMS = 40;
 const EMPTY_LIST: KanjiMnemonicResponse[] = [];
@@ -38,28 +43,61 @@ function asRadical(value: unknown): KanjiRadical | null {
   return { symbol, meaningBurmese };
 }
 
+function asReadingList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const readings = value
+    .filter((item): item is string => typeof item === "string")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return readings;
+}
+
+function asCompound(value: unknown): KanjiCompound | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.word !== "string" || typeof value.reading !== "string") return null;
+  if (typeof value.meaningBurmese !== "string") return null;
+  const word = value.word.trim();
+  const reading = value.reading.trim();
+  const meaningBurmese = value.meaningBurmese.trim();
+  if (!word || !reading || !meaningBurmese) return null;
+  return { word, reading, meaningBurmese };
+}
+
 export function isKanjiMnemonicResponse(value: unknown): value is KanjiMnemonicResponse {
   if (!isRecord(value)) return false;
-  if (typeof value.kanji !== "string" || !extractSingleKanji(value.kanji)) return false;
+  if (typeof value.kanji !== "string" || !extractKanjiWord(value.kanji)) return false;
   if (typeof value.jlptLevel !== "string") return false;
   if (typeof value.meaningBurmese !== "string" || !value.meaningBurmese.trim()) return false;
-  if (typeof value.storyBurmese !== "string" || !value.storyBurmese.trim()) return false;
+  if (typeof value.noteBurmese !== "string" || !value.noteBurmese.trim()) return false;
+  const kunyomi = asReadingList(value.kunyomi);
+  const onyomi = asReadingList(value.onyomi);
+  if (!kunyomi || !onyomi) return false;
+  if (kunyomi.length === 0 && onyomi.length === 0) return false;
+  if (!Array.isArray(value.compounds) || !value.compounds.every((item) => asCompound(item) !== null)) {
+    return false;
+  }
   if (!Array.isArray(value.radicals) || value.radicals.length === 0) return false;
   return value.radicals.every((item) => asRadical(item) !== null);
+}
+
+function toPayload(value: KanjiMnemonicResponse): KanjiMnemonicResponse {
+  return {
+    kanji: value.kanji,
+    jlptLevel: value.jlptLevel,
+    meaningBurmese: value.meaningBurmese,
+    kunyomi: value.kunyomi.map((item) => item.trim()).filter(Boolean),
+    onyomi: value.onyomi.map((item) => item.trim()).filter(Boolean),
+    compounds: value.compounds.map((item) => asCompound(item)!),
+    radicals: value.radicals.map((item) => asRadical(item)!),
+    noteBurmese: value.noteBurmese,
+  };
 }
 
 function sanitizeItem(value: unknown): StoredItem | null {
   if (!isRecord(value)) return null;
   const savedAt = typeof value.savedAt === "number" ? value.savedAt : Date.now();
   if (!isKanjiMnemonicResponse(value)) return null;
-  return {
-    kanji: value.kanji,
-    jlptLevel: value.jlptLevel,
-    meaningBurmese: value.meaningBurmese,
-    radicals: value.radicals.map((item) => asRadical(item)!),
-    storyBurmese: value.storyBurmese,
-    savedAt,
-  };
+  return { ...toPayload(value), savedAt };
 }
 
 function dropLegacyStore() {
@@ -126,27 +164,15 @@ export function getKanjiMnemonicServerSnapshot(): KanjiMnemonicResponse[] {
 }
 
 export function getSavedKanjiMnemonic(kanji: string): KanjiMnemonicResponse | null {
-  const key = extractSingleKanji(kanji);
+  const key = extractKanjiWord(kanji);
   if (!key) return null;
   const found = readStore().items.find((item) => item.kanji === key);
   if (!found) return null;
-  return {
-    kanji: found.kanji,
-    jlptLevel: found.jlptLevel,
-    meaningBurmese: found.meaningBurmese,
-    radicals: found.radicals,
-    storyBurmese: found.storyBurmese,
-  };
+  return toPayload(found);
 }
 
 export function listSavedKanjiMnemonics(): KanjiMnemonicResponse[] {
-  return readStore().items.map((item) => ({
-    kanji: item.kanji,
-    jlptLevel: item.jlptLevel,
-    meaningBurmese: item.meaningBurmese,
-    radicals: item.radicals,
-    storyBurmese: item.storyBurmese,
-  }));
+  return readStore().items.map((item) => toPayload(item));
 }
 
 export function saveKanjiMnemonic(payload: KanjiMnemonicResponse): void {
@@ -154,7 +180,7 @@ export function saveKanjiMnemonic(payload: KanjiMnemonicResponse): void {
   if (!isKanjiMnemonicResponse(payload)) return;
   try {
     const now = Date.now();
-    const next: StoredItem = { ...payload, savedAt: now };
+    const next: StoredItem = { ...toPayload(payload), savedAt: now };
     const rest = readStore().items.filter((item) => item.kanji !== payload.kanji);
     writeStore([next, ...rest]);
   } catch {

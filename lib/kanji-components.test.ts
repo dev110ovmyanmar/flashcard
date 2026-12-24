@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getKanjiComponents, pinKanjiRadicals } from "./kanji-components";
+import { getKanjiComponents, pinKanjiRadicals, pinMnemonicRadicals } from "./kanji-components";
 
 describe("getKanjiComponents", () => {
   it("uses the visible Japanese split, not a guessed lookalike", () => {
@@ -45,5 +45,27 @@ describe("pinKanjiRadicals", () => {
     assert.equal(pinned[0]?.meaningBurmese, "လူ");
     assert.equal(pinned[1]?.symbol, "憂");
     assert.notEqual(pinned[1]?.meaningBurmese, "ခံယူသည်");
+  });
+});
+
+describe("pinMnemonicRadicals", () => {
+  it("keeps IDS parts for one kanji and each character for a compound", () => {
+    assert.deepEqual(
+      pinMnemonicRadicals("好き", [
+        { symbol: "女", meaningBurmese: "မိန်းမ" },
+        { symbol: "子", meaningBurmese: "ကလေး" },
+      ]).map((radical) => radical.symbol),
+      ["女", "子"],
+    );
+    assert.deepEqual(
+      pinMnemonicRadicals("住所", [
+        { symbol: "住", meaningBurmese: "နေထိုင်" },
+        { symbol: "所", meaningBurmese: "နေရာ" },
+      ]),
+      [
+        { symbol: "住", meaningBurmese: "နေထိုင်" },
+        { symbol: "所", meaningBurmese: "နေရာ" },
+      ],
+    );
   });
 });
