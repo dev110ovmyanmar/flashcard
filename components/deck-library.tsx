@@ -8,6 +8,7 @@ import {
   Merge,
   Pencil,
   Plus,
+  FileText,
   ScanText,
   ScrollText,
   Sparkles,
@@ -114,6 +115,10 @@ export function DeckLibrary({
           <Link href="/dokai-analyzer" className={modePill}>
             <ScanText aria-hidden />
             Dokai
+          </Link>
+          <Link href="/pdf-annotator" className={modePill}>
+            <FileText aria-hidden />
+            PDF Annotator
           </Link>
         </nav>
 

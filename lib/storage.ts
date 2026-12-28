@@ -14,7 +14,8 @@ function asSource(value: unknown): DeckSource {
     value === "scan" ||
     value === "manual" ||
     value === "jlpt" ||
-    value === "script"
+    value === "script" ||
+    value === "annotate"
   ) {
     return value;
   }

@@ -1,8 +1,11 @@
 "use client";
 
+import { FileText } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { ClearCacheButton } from "@/components/clear-cache-button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { UI } from "@/src/constants/uiCopy";
 
 /**
  * Shared sticky app bar — same shell on Decks + analyzer pages.
@@ -36,6 +39,15 @@ export function AppTopBar({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {actions}
+          <Link
+            href="/pdf-annotator"
+            aria-label="PDF Burmese Annotator"
+            title="PDF Burmese Annotator"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-card/80 px-2.5 text-xs font-medium text-muted-foreground shadow-none transition-all duration-200 hover:border-border hover:bg-muted/70 hover:text-foreground active:scale-[0.98] [&_svg]:size-3.5"
+          >
+            <FileText aria-hidden />
+            <span className="hidden sm:inline">{UI.nav.annotate}</span>
+          </Link>
           <ClearCacheButton />
           <ThemeToggle />
         </div>

@@ -10,6 +10,7 @@ export const UI = {
     grammar: "Grammar",
     script: "Script",
     dokai: "Dokai",
+    annotate: "PDF",
     aria: "Navigation",
   },
   input: {
@@ -25,6 +26,9 @@ export const UI = {
     analyzing: "Analyzing…",
     translatePdf: "Translate PDF",
     translating: "Translating…",
+    annotatePdf: "Annotate PDF",
+    annotating: "Annotating…",
+    dropAnnotatePdf: "Drop a Japanese textbook PDF here",
   },
   results: {
     results: "Results",
@@ -72,6 +76,9 @@ export const UI = {
     scriptTextHint: "Listening script dialogue / narration",
     scriptPlaceholder: "Paste script text…",
     scriptLoading: "Analyzing script…",
+    annotatePdf: "PDF · Up to 90 pages, Chapter 4 vocab sheets",
+    annotatePdfAlt: "First page of the textbook PDF",
+    annotateLoading: "Annotating textbook PDF…",
   },
   card: {
     correct: "正解",
@@ -108,6 +115,7 @@ export const UI = {
     grammar: "Grammar",
     script: "Script",
     dokai: "Dokai",
+    annotate: "PDF Annotator",
   },
 } as const;
 

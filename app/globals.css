@@ -347,3 +347,70 @@ nav.glass {
   letter-spacing: 0.02em;
   font-variant-east-asian: proportional-width;
 }
+
+.annotate-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #111 !important;
+  }
+
+  header,
+  nav,
+  .annotate-chrome,
+  .annotate-screen-view,
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+
+  .annotate-print-root {
+    display: block !important;
+  }
+
+  .annotate-print-page {
+    break-after: page;
+    page-break-after: always;
+    display: block;
+    margin-bottom: 16px;
+  }
+
+  .annotate-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .annotate-print-page,
+  .annotate-print-page * {
+    box-shadow: none !important;
+  }
+
+  .annotate-chapter4 {
+    background: #fff !important;
+    color: #111 !important;
+    border-color: #1a1a1a !important;
+  }
+
+  .annotate-print-title {
+    background: #2e76ba !important;
+    color: #fff !important;
+  }
+
+  .annotate-print-header {
+    background: #9bc1e6 !important;
+    color: #111 !important;
+  }
+
+  .font-myanmar,
+  [lang="my"] {
+    font-family: var(--font-myanmar), "Noto Sans Myanmar", sans-serif !important;
+    line-height: 1.9 !important;
+  }
+}

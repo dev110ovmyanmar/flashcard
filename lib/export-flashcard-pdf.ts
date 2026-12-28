@@ -3,7 +3,6 @@ import {
   flashcardPdfFilename,
   packBlockPages,
   wrapText,
-  type FlashcardSheet,
   type SheetEntry,
 } from "@/lib/flashcard-sheet";
 
@@ -53,23 +52,55 @@ type Fonts = {
 
 type Columns = [number, number, number, number];
 
+export type FlashcardPdfCard = {
+  kanji: string;
+  reading: string;
+  meaning: string;
+};
+
+export type FlashcardPdfSection = {
+  title: string;
+  cards: FlashcardPdfCard[];
+};
+
 export async function downloadFlashcardPdf(deck: {
   name: string;
-  cards: Array<{ kanji: string; reading: string; meaning: string }>;
+  cards: FlashcardPdfCard[];
+}): Promise<void> {
+  await downloadFlashcardSectionsPdf({
+    name: deck.name,
+    sections: [{ title: deck.name, cards: deck.cards }],
+  });
+}
+
+export async function downloadFlashcardSectionsPdf(book: {
+  name: string;
+  sections: FlashcardPdfSection[];
 }): Promise<void> {
   if (typeof document === "undefined") {
     throw new Error("PDF export runs in the browser.");
   }
 
-  const sheet = buildFlashcardSheet(deck);
-  const entries = sheet.blocks.filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry");
-  if (entries.length === 0) {
+  const sections = book.sections
+    .map((section) => {
+      const sheet = buildFlashcardSheet({ name: section.title, cards: section.cards });
+      const entries = sheet.blocks.filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry");
+      return { title: sheet.title, entries };
+    })
+    .filter((section) => section.entries.length > 0);
+  if (sections.length === 0) {
     throw new Error("This deck has no cards to export.");
   }
 
   const families = readFamilies();
   const fonts = makeFonts(families.jp, families.my);
-  await loadFaces(families.jp, families.my, fonts, sheet);
+  await loadFaces(
+    families.jp,
+    families.my,
+    fonts,
+    sections.map((section) => section.title),
+    sections.flatMap((section) => section.entries.map((block) => block.entry.meaning)),
+  );
 
   const canvas = document.createElement("canvas");
   canvas.width = PAGE_W * SCALE;
@@ -77,28 +108,40 @@ export async function downloadFlashcardPdf(deck: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Couldn't prepare the PDF.");
 
-  const cols = columnWidths(ctx, fonts, entries.length);
-  const measured = measureRows(ctx, fonts, cols, entries);
-  const top = tableTop(ctx, sheet.title, fonts);
-  const pages = packBlockPages(
-    measured.map((row) => ({ kind: "entry" as const, height: row.height })),
-    CONTENT_BOTTOM - top,
-    CONTENT_BOTTOM - top,
-  );
-  if (pages.length === 0) throw new Error("This deck has no cards to export.");
+  const rowCount = Math.max(...sections.map((section) => section.entries.length), 1);
+  const cols = columnWidths(ctx, fonts, rowCount);
+  const drawn: Array<{ title: string; rows: MeasuredRow[] }> = [];
+
+  for (const section of sections) {
+    const measured = measureRows(ctx, fonts, cols, section.entries);
+    const top = tableTop(ctx, section.title, fonts);
+    const pages = packBlockPages(
+      measured.map((row) => ({ kind: "entry" as const, height: row.height })),
+      CONTENT_BOTTOM - top,
+      CONTENT_BOTTOM - top,
+    );
+    for (const indexes of pages) {
+      drawn.push({
+        title: section.title,
+        rows: indexes.map((index) => measured[index]).filter((row): row is MeasuredRow => Boolean(row)),
+      });
+    }
+  }
+  if (drawn.length === 0) throw new Error("This deck has no cards to export.");
 
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait", compress: true });
-  pdf.setProperties({ title: sheet.title, creator: "Sumi" });
+  const bookTitle = book.name.trim() || sections[0]?.title || "Flashcards";
+  pdf.setProperties({ title: bookTitle, creator: "Sumi" });
 
-  pages.forEach((indexes, pageIndex) => {
+  drawn.forEach((page, pageIndex) => {
     drawPage(ctx, {
-      title: sheet.title,
+      title: page.title,
       fonts,
       cols,
-      rows: indexes.map((index) => measured[index]).filter((row): row is MeasuredRow => Boolean(row)),
+      rows: page.rows,
       page: pageIndex + 1,
-      total: pages.length,
+      total: drawn.length,
     });
     const image = canvas.toDataURL("image/png");
     if (pageIndex > 0) pdf.addPage();
@@ -109,7 +152,7 @@ export async function downloadFlashcardPdf(deck: {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = flashcardPdfFilename(sheet.title);
+  anchor.download = flashcardPdfFilename(bookTitle);
   anchor.click();
   URL.revokeObjectURL(url);
 }
@@ -157,22 +200,23 @@ function face(weight: 400 | 700, size: number, families: string): string {
   return `${weight} ${size}px ${families}`;
 }
 
-async function loadFaces(jp: string, my: string, fonts: Fonts, sheet: FlashcardSheet): Promise<void> {
+async function loadFaces(
+  jp: string,
+  my: string,
+  fonts: Fonts,
+  titles: string[],
+  meanings: string[],
+): Promise<void> {
   const probe = document.createElement("div");
   probe.setAttribute("aria-hidden", "true");
   probe.style.cssText = "position:fixed;left:-9999px;top:0;pointer-events:none;";
   const jpEl = document.createElement("div");
   jpEl.style.fontFamily = stack(jp, JP_FALLBACK);
   jpEl.style.fontWeight = "700";
-  jpEl.textContent = `漢字ひらがな${sheet.title}含む生活`;
+  jpEl.textContent = `漢字ひらがな${titles.join("")}含む生活`;
   const myEl = document.createElement("div");
   myEl.style.fontFamily = stack(my, MY_FALLBACK);
-  myEl.textContent =
-    sheet.blocks
-      .filter((block): block is { type: "entry"; entry: SheetEntry } => block.type === "entry")
-      .map((block) => block.entry.meaning)
-      .join("")
-      .slice(0, 80) || "အတွေ့အကြုံ";
+  myEl.textContent = meanings.join("").slice(0, 80) || "အတွေ့အကြုံ";
   probe.append(jpEl, myEl);
   document.body.append(probe);
   try {

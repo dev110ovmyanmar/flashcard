@@ -26,6 +26,7 @@ export function sourceLabel(deck: Deck): string {
   if (deck.source === "manual") return "Typed";
   if (deck.source === "jlpt") return "Goi";
   if (deck.source === "script") return "Script";
+  if (deck.source === "annotate") return "PDF";
   if (deck.scanMode === "mock") return "Practice scan";
   return "Scanned";
 }
