@@ -128,10 +128,8 @@ export async function POST(request: Request) {
       const payload: KanjiMnemonicResponse = {
         kanji: result.payload.kanji,
         jlptLevel: result.payload.jlptLevel,
+        reading: result.payload.reading,
         meaningBurmese: result.payload.meaningBurmese,
-        kunyomi: result.payload.kunyomi,
-        onyomi: result.payload.onyomi,
-        compounds: result.payload.compounds,
         radicals: result.payload.radicals,
         noteBurmese: result.payload.noteBurmese,
       };

@@ -1,7 +1,6 @@
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import {
   KANJI_MNEMONIC_SYSTEM_PROMPT,
-  type KanjiCompound,
   type KanjiMnemonicResponse,
   type KanjiRadical,
 } from "@/src/constants/kanjiMnemonicPrompt";
@@ -14,6 +13,7 @@ import {
   pinnedRadicalMeaning,
 } from "@/lib/kanji-components";
 import { KANJI_GLOSS } from "@/lib/kanji-gloss";
+import { cleanKanjiReading, kanjiFlashcardGlossMeaning, kanjiFlashcardReading } from "@/lib/kanji-to-flashcard";
 import {
   isGeminiAuthError,
   isGeminiBillingError,
@@ -34,31 +34,15 @@ export const KANJI_MNEMONIC_GEMINI_FALLBACK_MODELS = [
 const REQUEST_TIMEOUT_MS = 30_000;
 const KANJI_MNEMONIC_MAX_OUTPUT_TOKENS = 3_072;
 const MAX_RADICALS = 8;
-const MAX_READINGS = 4;
-const MAX_COMPOUNDS = 4;
 const JLPT_LEVELS = new Set(["N5", "N4", "N3", "N2", "N1"]);
-const KANA_READING = /^[\u3041-\u3096\u30A1-\u30F6ー・]+$/u;
 
 export const KANJI_MNEMONIC_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
     kanji: { type: Type.STRING },
     jlptLevel: { type: Type.STRING },
+    reading: { type: Type.STRING },
     meaningBurmese: { type: Type.STRING },
-    kunyomi: { type: Type.ARRAY, items: { type: Type.STRING } },
-    onyomi: { type: Type.ARRAY, items: { type: Type.STRING } },
-    compounds: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          word: { type: Type.STRING },
-          reading: { type: Type.STRING },
-          meaningBurmese: { type: Type.STRING },
-        },
-        required: ["word", "reading", "meaningBurmese"],
-      },
-    },
     radicals: {
       type: Type.ARRAY,
       items: {
@@ -72,16 +56,7 @@ export const KANJI_MNEMONIC_RESPONSE_SCHEMA: Schema = {
     },
     noteBurmese: { type: Type.STRING },
   },
-  required: [
-    "kanji",
-    "jlptLevel",
-    "meaningBurmese",
-    "kunyomi",
-    "onyomi",
-    "compounds",
-    "radicals",
-    "noteBurmese",
-  ],
+  required: ["kanji", "jlptLevel", "reading", "meaningBurmese", "radicals", "noteBurmese"],
 };
 
 export type KanjiMnemonicGeminiResult =
@@ -159,81 +134,10 @@ export function stripMnemonicMeta(text: string): string {
     if (/မှတ်သားနိုင်သည်/.test(compact)) return false;
     if (/အဓိပ္ပာယ်ကိုဖြစ်ပေါ်စေသည်/.test(compact)) return false;
     if (/ဟုအဓိပ္ပာယ်ရသည်/.test(compact)) return false;
-    if (/^ဒီလိုနဲ့/.test(compact) || /^ထို့ကြောင့်/.test(compact)) return false;
     return true;
   });
   const next = kept.join(" ").trim();
   return next || text.trim();
-}
-
-export function katakanaToHiragana(text: string): string {
-  return [...text]
-    .map((char) => {
-      const code = char.charCodeAt(0);
-      if (code >= 0x30a1 && code <= 0x30f6) return String.fromCharCode(code - 0x60);
-      return char;
-    })
-    .join("");
-}
-
-function tidyReading(value: unknown): string {
-  const raw = katakanaToHiragana(asString(value).replace(/\s+/g, ""));
-  if (!raw || !KANA_READING.test(raw)) return "";
-  return raw.replace(/・+/g, "・").replace(/^・|・$/g, "");
-}
-
-function tidyReadings(value: unknown): string[] {
-  const source = Array.isArray(value) ? value : typeof value === "string" ? value.split(/[・,、/]/) : [];
-  const readings: string[] = [];
-  for (const item of source) {
-    const reading = tidyReading(item);
-    if (!reading || readings.includes(reading)) continue;
-    readings.push(reading);
-    if (readings.length >= MAX_READINGS) break;
-  }
-  return readings;
-}
-
-function glossReadings(kanji: string): string[] {
-  const reading = KANJI_GLOSS[kanji]?.reading;
-  if (!reading) return [];
-  return tidyReadings(reading.split("・"));
-}
-
-function glossWordReadings(word: string): string[] {
-  if (!isCompoundKanjiWord(word)) {
-    const hans = hanCharactersInWord(word);
-    return glossReadings(hans[0] ?? word);
-  }
-  return [];
-}
-
-function tidyCompoundWord(value: unknown): string {
-  const raw = asString(value).replace(/\s+/g, "");
-  if (!raw) return "";
-  if (![...raw].every((char) => /\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}|ー/u.test(char))) {
-    return "";
-  }
-  return raw;
-}
-
-function tidyCompounds(value: unknown, kanji: string): KanjiCompound[] {
-  if (!Array.isArray(value)) return [];
-  const rows: KanjiCompound[] = [];
-  for (const item of value) {
-    if (!isRecord(item)) continue;
-    const word = tidyCompoundWord(item.word ?? item.kanji ?? item.surface);
-    const reading = tidyReading(item.reading ?? item.yomi ?? item.kana);
-    const meaningBurmese = cleanLearnerBurmese(
-      item.meaningBurmese ?? item.meaning_burmese ?? item.meaning ?? item.burmese,
-    );
-    if (!word || !reading || !meaningBurmese) continue;
-    if (kanji && !word.includes(kanji)) continue;
-    if (rows.some((row) => row.word === word)) continue;
-    rows.push({ word, reading, meaningBurmese });
-    if (rows.length >= MAX_COMPOUNDS) break;
-  }
-  return rows;
 }
 
 function promptPartLine(symbol: string): string {
@@ -254,10 +158,9 @@ export function kanjiMnemonicUserPrompt(kanji: string): string {
       "次の言葉の漢字は確定済みです。symbol と順番を変えないでください。",
       "指定JSONだけを返してください。画数・英語は出さない。",
       "kanji には入力の言葉をそのまま書く。",
-      "言葉全体の読みを kunyomi か onyomi にひらがなで書く。",
       "radicals はこの漢字一覧と一致させる。各漢字の短いビルマ語の意味を書く。",
-      "noteBurmese は長い物語ではなく、各漢字の意味を使った短いビルマ語の覚え方にしてください。",
-      "漢字の意味を全部使い、言葉の意味へつなげてください。",
+      "noteBurmese はN5ノートの赤い覚え方。各漢字の意味を出してから、言葉の意味へつなげる。",
+      "reading には言葉の読みをひらがなで1つ書く。訓読み・音読みの一覧と関連語は書かない。長い物語は書かない。",
       "",
       `言葉: ${word}`,
       "漢字:",
@@ -273,16 +176,15 @@ export function kanjiMnemonicUserPrompt(kanji: string): string {
     "次の漢字1字の部品は確定済みです。symbol と順番を変えないでください。",
     "指定JSONだけを返してください。画数・英語は出さない。",
     word === single
-      ? "kunyomi と onyomi はひらがな。よく使う言葉を compounds に1〜4語。"
-      : `kanji には入力の言葉「${word}」をそのまま書く。言葉全体の読みを先に書く。kunyomi と onyomi はひらがな。`,
-    "noteBurmese は長い物語ではなく、部品の意味を使った短いビルマ語の覚え方にしてください。",
+      ? "reading には単独でよく使う読みをひらがなで1つ書く。訓読み・音読みの一覧と関連語は出さない。"
+      : `kanji には入力の言葉「${word}」をそのまま書く。reading にはその言葉の読みをひらがなで1つ書く。訓読み・音読みの一覧と関連語は出さない。`,
+    "noteBurmese はN5ノートの赤い覚え方。まず形、次に部品、最後に意味。",
     word === single
-      ? "部品の意味を全部使い、漢字の意味へつなげてください。"
+      ? "絵に見える漢字なら何の絵かを言う。部品があるなら意味を全部使い、漢字の意味へつなげる。"
       : `部品の意味を全部使い、言葉「${word}」の意味へつなげてください。覚え方では入力の言葉を使う。`,
     "",
     word === single ? `漢字: ${single}` : `言葉: ${word}`,
     word === single ? "" : `漢字: ${single}`,
-    gloss ? `参考読み: ${gloss.reading}` : "",
     gloss ? `参考意味: ${gloss.meaning}` : "",
     "部品:",
     lines,
@@ -347,9 +249,7 @@ export function kanjiMnemonicFromGemini(
     typeof payload.kanji === "string" ||
     typeof payload.meaningBurmese === "string" ||
     typeof payload.meaning_burmese === "string" ||
-    Array.isArray(payload.radicals) ||
-    Array.isArray(payload.kunyomi) ||
-    Array.isArray(payload.onyomi)
+    Array.isArray(payload.radicals)
   ) {
     return normalizeMnemonic(payload, safeJson(payload), expectedKanji);
   }
@@ -386,9 +286,17 @@ function normalizeMnemonic(
   const expected = expectedKanji ? extractKanjiWord(expectedKanji) : null;
   const returned = extractKanjiWord(asString(value.kanji) || expected || "");
   const kanji = returned ?? expected ?? "";
-  const meaningBurmese = cleanLearnerBurmese(
-    value.meaningBurmese ?? value.meaning_burmese ?? value.meaning,
-  );
+  const meaningBurmese =
+    cleanLearnerBurmese(value.meaningBurmese ?? value.meaning_burmese ?? value.meaning) ||
+    kanjiFlashcardGlossMeaning(kanji);
+  const listReading = [
+    ...(Array.isArray(value.kunyomi) ? value.kunyomi : []),
+    ...(Array.isArray(value.onyomi) ? value.onyomi : []),
+  ].find((item) => cleanKanjiReading(item));
+  const reading =
+    cleanKanjiReading(value.reading ?? value.yomi ?? value.readingKana ?? value.reading_kana) ||
+    kanjiFlashcardReading(kanji) ||
+    cleanKanjiReading(listReading);
   const noteBurmese = stripMnemonicMeta(
     cleanLearnerBurmese(
       value.noteBurmese ?? value.note_burmese ?? value.storyBurmese ?? value.story_burmese ?? value.story ?? value.note,
@@ -396,12 +304,6 @@ function normalizeMnemonic(
   );
   const radicals = pinMnemonicRadicals(kanji, tidyRadicals(value.radicals ?? value.parts ?? value.components));
   const jlptLevel = normalizeJlptLevel(value.jlptLevel ?? value.jlpt_level ?? value.jlpt);
-  let kunyomi = tidyReadings(value.kunyomi ?? value.kun ?? value.kunYomi);
-  let onyomi = tidyReadings(value.onyomi ?? value.on ?? value.onYomi);
-  if (kunyomi.length === 0 && onyomi.length === 0) {
-    kunyomi = glossWordReadings(kanji);
-  }
-  const compounds = tidyCompounds(value.compounds ?? value.words ?? value.examples, kanji);
 
   if (!kanji || !extractKanjiWord(kanji)) {
     return { payload: null, rawText, error: "Gemini did not return a kanji." };
@@ -412,7 +314,7 @@ function normalizeMnemonic(
   if (!meaningBurmese) {
     return { payload: null, rawText, error: "Gemini did not return a Burmese meaning." };
   }
-  if (kunyomi.length === 0 && onyomi.length === 0) {
+  if (!reading) {
     return { payload: null, rawText, error: "Gemini did not return a reading." };
   }
   if (radicals.length === 0) {
@@ -426,10 +328,8 @@ function normalizeMnemonic(
     payload: {
       kanji,
       jlptLevel,
+      reading,
       meaningBurmese,
-      kunyomi,
-      onyomi,
-      compounds,
       radicals: pinMnemonicRadicals(kanji, radicals),
       noteBurmese,
     },

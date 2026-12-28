@@ -3,6 +3,7 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { cardFace } from "@/lib/decks";
 import type { Card } from "@/lib/types";
+import { UI } from "@/src/constants/uiCopy";
 
 function kanjiClass(text: string): string {
   const length = Array.from(text).length;
@@ -66,7 +67,9 @@ export function FlashCard({
 
         <div className={`${faceClass} flip-face-back ${flipped ? "" : "pointer-events-none"}`} aria-hidden={!flipped}>
           <div className="flex h-full w-full flex-col items-center justify-center overflow-y-auto px-6 py-6 text-center sm:px-10 sm:py-8">
-            <p className="study-card-muted text-[10px] tracking-[0.16em] uppercase">Reading</p>
+            <p lang="ja" className="study-card-muted text-xs tracking-wide">
+              {UI.card.yomikata}
+            </p>
             <p lang="ja" className="mt-2 max-w-full font-serif text-3xl leading-tight sm:text-5xl">
               {card.reading || "—"}
             </p>

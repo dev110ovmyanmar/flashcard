@@ -11,7 +11,6 @@ import {
   kanjiMnemonicGeminiModelChain,
   kanjiMnemonicGeminiModelName,
   kanjiMnemonicUserPrompt,
-  katakanaToHiragana,
   stripMnemonicMeta,
 } from "./gemini-kanji-mnemonic";
 
@@ -55,24 +54,33 @@ describe("kanjiMnemonicGeminiModelChain", () => {
 });
 
 describe("KANJI_MNEMONIC_SYSTEM_PROMPT", () => {
-  it("asks for notebook-style readings, compounds, and a short Burmese note", () => {
-    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("kunyomi"), true);
-    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("onyomi"), true);
-    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("compounds"), true);
+  it("asks for a notebook-style Burmese note with one reading and no related words", () => {
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("kunyomi"), false);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("onyomi"), false);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("compounds"), false);
     assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("noteBurmese"), true);
-    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("すきな"), true);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("reading"), true);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("えさ"), true);
     assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("住所"), true);
     assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("ဤပုံစံဖြင့်"), true);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("N5"), true);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("田 က လယ်"), true);
+    assert.equal(KANJI_MNEMONIC_SYSTEM_PROMPT.includes("訓読み"), true);
   });
 });
 
 describe("kanjiMnemonicUserPrompt", () => {
-  it("lists pinned component meanings and asks for readings", () => {
+  it("lists pinned component meanings and skips readings", () => {
     const prompt = kanjiMnemonicUserPrompt("働");
     assert.equal(prompt.includes("亻 = လူ"), true);
     assert.equal(prompt.includes("動 = လှုပ်ရှား"), true);
-    assert.equal(prompt.includes("kunyomi"), true);
-    assert.equal(prompt.includes("参考読み"), true);
+    assert.equal(prompt.includes("kunyomi"), false);
+    assert.equal(prompt.includes("参考読み"), false);
+    assert.equal(prompt.includes("N5ノート"), true);
+
+    const man = kanjiMnemonicUserPrompt("男");
+    assert.equal(man.includes("田 = လယ်ကွင်း"), true);
+    assert.equal(man.includes("力 = အား"), true);
   });
 
   it("lists each kanji in a compound and keeps okurigana words on the kanji parts", () => {
@@ -100,33 +108,26 @@ describe("stripMnemonicMeta", () => {
   });
 });
 
-describe("katakanaToHiragana", () => {
-  it("turns on-yomi katakana into hiragana", () => {
-    assert.equal(katakanaToHiragana("ドウ"), "どう");
-    assert.equal(katakanaToHiragana("こう"), "こう");
-  });
-});
-
 describe("KANJI_MNEMONIC_RESPONSE_SCHEMA", () => {
-  it("requires notebook fields and still omits stroke count", () => {
+  it("requires notebook fields and still omits stroke count, reading lists, and compounds", () => {
     assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.type, Type.OBJECT);
     assert.deepEqual(KANJI_MNEMONIC_RESPONSE_SCHEMA.required, [
       "kanji",
       "jlptLevel",
+      "reading",
       "meaningBurmese",
-      "kunyomi",
-      "onyomi",
-      "compounds",
       "radicals",
       "noteBurmese",
     ]);
     assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.properties?.strokeCount, undefined);
-    assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.properties?.onyomi?.type, Type.ARRAY);
+    assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.properties?.kunyomi, undefined);
+    assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.properties?.onyomi, undefined);
+    assert.equal(KANJI_MNEMONIC_RESPONSE_SCHEMA.properties?.compounds, undefined);
   });
 });
 
 describe("kanjiMnemonicFromGemini", () => {
-  it("keeps readings, compounds, radicals, and a Burmese note, and drops English", () => {
+  it("keeps radicals and a Burmese note, and drops English, readings, and compounds", () => {
     const parsed = kanjiMnemonicFromGemini(
       {
         kanji: "働",
@@ -153,15 +154,12 @@ describe("kanjiMnemonicFromGemini", () => {
     assert.ok(parsed.payload);
     assert.equal(parsed.payload?.kanji, "働");
     assert.equal(parsed.payload?.jlptLevel, "N4");
+    assert.equal(parsed.payload?.reading, "はたらく");
     assert.equal(parsed.payload?.meaningBurmese.includes("အလုပ်"), true);
     assert.equal(parsed.payload?.meaningBurmese.includes("work"), false);
-    assert.deepEqual(parsed.payload?.kunyomi, ["はたらく"]);
-    assert.deepEqual(parsed.payload?.onyomi, ["どう"]);
-    assert.equal(parsed.payload?.compounds[0]?.word, "働く");
-    assert.equal(parsed.payload?.compounds[0]?.meaningBurmese.includes("work"), false);
-    assert.equal(parsed.payload?.compounds[1]?.meaningBurmese.includes("تازه"), false);
-    assert.equal(parsed.payload?.compounds[1]?.meaningBurmese.includes("ક"), false);
-    assert.equal(parsed.payload?.compounds[1]?.meaningBurmese.includes("လုပ်အား"), true);
+    assert.equal("kunyomi" in (parsed.payload ?? {}), false);
+    assert.equal("onyomi" in (parsed.payload ?? {}), false);
+    assert.equal("compounds" in (parsed.payload ?? {}), false);
     assert.equal(parsed.payload?.noteBurmese.includes("Work"), false);
     assert.equal(parsed.payload?.noteBurmese.includes("ဤပုံစံဖြင့်"), false);
     assert.equal(parsed.payload?.noteBurmese.includes("လူက"), true);
@@ -178,9 +176,8 @@ describe("kanjiMnemonicFromGemini", () => {
       "賃",
     );
     assert.equal(parsed.payload?.jlptLevel, "N3");
+    assert.equal(parsed.payload?.reading, "ちん");
     assert.equal(parsed.payload?.meaningBurmese, "လုပ်ခ");
-    assert.deepEqual(parsed.payload?.onyomi, ["ちん"]);
-    assert.equal(parsed.payload?.compounds[0]?.word, "家賃");
     assert.equal(parsed.payload?.radicals.length, 2);
   });
 
@@ -189,10 +186,8 @@ describe("kanjiMnemonicFromGemini", () => {
       {
         kanji: "割",
         jlptLevel: "N3",
+        reading: "わり",
         meaningBurmese: "ခွဲသည်",
-        kunyomi: ["わる"],
-        onyomi: ["かつ"],
-        compounds: [],
         radicals: [
           { symbol: "𣎵", meaningBurmese: "သစ်ပင်" },
           { symbol: "刂", meaningBurmese: "ဓား" },
@@ -213,9 +208,6 @@ describe("kanjiMnemonicFromGemini", () => {
         kanji: "優",
         jlptLevel: "N3",
         meaningBurmese: "သာလွန်သည်",
-        kunyomi: ["やさしい"],
-        onyomi: ["ゆう"],
-        compounds: [],
         radicals: [{ symbol: "人", meaningBurmese: "လူ" }],
         noteBurmese: "လူက သာလွန်သည်။",
       },
@@ -227,10 +219,8 @@ describe("kanjiMnemonicFromGemini", () => {
       {
         kanji: "働",
         jlptLevel: "N4",
+        reading: "はたらく",
         meaningBurmese: "အလုပ်လုပ်သည်",
-        kunyomi: ["はたらく"],
-        onyomi: ["どう"],
-        compounds: [],
         radicals: [],
         noteBurmese: "လူက လှုပ်ရှားသည်။",
       },
@@ -247,10 +237,8 @@ describe("kanjiMnemonicFromGemini", () => {
       {
         kanji: "住所",
         jlptLevel: "N5",
+        reading: "じゅうしょ",
         meaningBurmese: "နေရပ်လိပ်စာ",
-        kunyomi: ["じゅうしょ"],
-        onyomi: [],
-        compounds: [{ word: "住所", reading: "じゅうしょ", meaningBurmese: "နေရပ်လိပ်စာ" }],
         radicals: [
           { symbol: "住", meaningBurmese: "နေထိုင်" },
           { symbol: "所", meaningBurmese: "နေရာ" },
@@ -261,7 +249,6 @@ describe("kanjiMnemonicFromGemini", () => {
     );
     assert.equal(parsed.payload?.kanji, "住所");
     assert.equal(parsed.payload?.meaningBurmese, "နေရပ်လိပ်စာ");
-    assert.deepEqual(parsed.payload?.kunyomi, ["じゅうしょ"]);
     assert.deepEqual(parsed.payload?.radicals, [
       { symbol: "住", meaningBurmese: "နေထိုင်" },
       { symbol: "所", meaningBurmese: "နေရာ" },
@@ -273,10 +260,8 @@ describe("kanjiMnemonicFromGemini", () => {
       {
         kanji: "好き",
         jlptLevel: "N5",
+        reading: "すき",
         meaningBurmese: "ကြိုက်သည်",
-        kunyomi: ["すき"],
-        onyomi: ["こう"],
-        compounds: [{ word: "好き", reading: "すき", meaningBurmese: "ကြိုက်သည်" }],
         radicals: [
           { symbol: "女", meaningBurmese: "မိန်းမ" },
           { symbol: "子", meaningBurmese: "ကလေး" },

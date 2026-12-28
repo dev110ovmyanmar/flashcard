@@ -85,6 +85,7 @@ export const UI = {
     choice: "Choice",
     exampleUse: "Example use",
     meaning: "Meaning",
+    yomikata: "読み方",
     usage: "Usage",
     usageContext: "Usage & context",
     example: "Example",
@@ -117,9 +118,14 @@ export const UI = {
     loading: "ခွဲခြမ်းနေသည်…",
     radicals: "အစိတ်အပိုင်းများ",
     wordKanji: "ကန်ဂျီများ",
-    story: "အလွယ်မှတ်နည်းပုံပြင်",
+    story: "မှတ်နည်း",
     recent: "မကြာသေးမီ",
     cacheLoaded: "သိမ်းထားသည်မှ ဖွင့်သည်",
+    yomikata: "読み方",
+    addFlashcard: "Add to flashcard",
+    addedFlashcard: "Added",
+    savedFlashcard: "Added to flashcard",
+    alreadyFlashcard: "Already in flashcards",
   },
 } as const;
 

@@ -1,12 +1,13 @@
 "use client";
 
-import { Loader2, X } from "lucide-react";
+import { BookmarkPlus, Loader2, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { toast } from "sonner";
 import { AnalyzerPageHeader } from "@/components/analyzer-page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { GeminiKeyNotice, useGeminiStatus } from "@/hooks/use-gemini-status";
+import { useDecks } from "@/hooks/use-decks";
 import { requestKanjiMnemonic } from "@/lib/client-kanji-mnemonic";
 import { extractKanjiWord, isCompoundKanjiWord } from "@/lib/kanji-char";
 import {
@@ -14,6 +15,12 @@ import {
   getKanjiMnemonicSnapshot,
   subscribeKanjiMnemonicStore,
 } from "@/lib/kanji-mnemonic-store";
+import {
+  addKanjiCardToDecks,
+  kanjiDeckHasCard,
+  kanjiFlashcardReading,
+  kanjiMnemonicToRow,
+} from "@/lib/kanji-to-flashcard";
 import type { KanjiMnemonicResponse } from "@/src/constants/kanjiMnemonicPrompt";
 import { UI } from "@/src/constants/uiCopy";
 
@@ -38,6 +45,7 @@ export function KanjiMemorizer() {
   const abortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const geminiReady = useGeminiStatus();
+  const { decks, ready, replaceDecks } = useDecks();
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -75,10 +83,8 @@ export function KanjiMemorizer() {
       setResult({
         kanji: next.kanji,
         jlptLevel: next.jlptLevel,
+        reading: next.reading,
         meaningBurmese: next.meaningBurmese,
-        kunyomi: next.kunyomi,
-        onyomi: next.onyomi,
-        compounds: next.compounds,
         radicals: next.radicals,
         noteBurmese: next.noteBurmese,
       });
@@ -105,8 +111,26 @@ export function KanjiMemorizer() {
     inputRef.current?.focus();
   }
 
-  const canSubmit = Boolean(extractKanjiWord(input)) && !loading && geminiReady !== false;
-  const readings = result ? [...result.kunyomi, ...result.onyomi] : [];
+  function addToFlashcard() {
+    if (!result || !ready || !decks) return;
+    if (kanjiDeckHasCard(decks, result.kanji)) {
+      toast.message(UI.memorize.alreadyFlashcard);
+      return;
+    }
+    const next = addKanjiCardToDecks(decks, kanjiMnemonicToRow(result));
+    if (!next.added) {
+      toast.message(UI.memorize.alreadyFlashcard);
+      return;
+    }
+    replaceDecks(next.decks);
+    toast.success(UI.memorize.savedFlashcard);
+  }
+
+  const typedKanji = extractKanjiWord(input);
+  const canUseGemini = geminiReady !== false;
+  const canSubmit = Boolean(typedKanji) && !loading && canUseGemini;
+  const alreadySaved = Boolean(result && decks && kanjiDeckHasCard(decks, result.kanji));
+  const reading = result ? kanjiFlashcardReading(result.kanji, result.reading) : "";
   const wordLength = result ? [...result.kanji].length : 0;
   const wordSizeClass =
     wordLength <= 1
@@ -116,6 +140,9 @@ export function KanjiMemorizer() {
         : "text-4xl sm:text-5xl";
   const breakdownLabel =
     result && isCompoundKanjiWord(result.kanji) ? UI.memorize.wordKanji : UI.memorize.radicals;
+  const showParts = Boolean(
+    result && (result.radicals.length > 1 || result.radicals[0]?.symbol !== result.kanji),
+  );
 
   return (
     <div className="flex min-h-full flex-col">
@@ -228,58 +255,98 @@ export function KanjiMemorizer() {
               "dark:border-white/[0.08] dark:bg-card dark:ring-white/[0.03]",
             ].join(" ")}
           >
-            <div className="border-b border-border/40 px-5 py-6 text-center sm:px-7 sm:py-8 dark:border-white/[0.06]">
-              <p lang="ja" className={`font-serif leading-none tracking-tight text-foreground ${wordSizeClass}`}>
+            <div className="relative border-b border-border/40 px-12 pt-6 pb-6 text-center sm:px-14 sm:pt-8 sm:pb-8 dark:border-white/[0.06]">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                className="absolute top-3 right-3 rounded-lg border-border/70 bg-card/80 text-muted-foreground shadow-none hover:text-foreground"
+                disabled={!ready || alreadySaved}
+                onClick={addToFlashcard}
+                aria-label={alreadySaved ? UI.memorize.addedFlashcard : UI.memorize.addFlashcard}
+                title={alreadySaved ? UI.memorize.addedFlashcard : UI.memorize.addFlashcard}
+              >
+                <BookmarkPlus className="size-4" aria-hidden />
+              </Button>
+              <p
+                lang="my"
+                className="font-myanmar text-lg leading-8 text-foreground sm:text-xl"
+              >
+                {result.meaningBurmese}
+              </p>
+              <p lang="ja" className={`mt-3 font-serif leading-none tracking-tight text-foreground ${wordSizeClass}`}>
                 {result.kanji}
               </p>
+              {reading ? (
+                <div className="mt-3">
+                  <p lang="ja" className="text-xs font-medium tracking-wide text-muted-foreground">
+                    {UI.memorize.yomikata}
+                  </p>
+                  <p lang="ja" className="mt-1 font-serif text-lg leading-8 text-foreground sm:text-xl">
+                    {reading}
+                  </p>
+                </div>
+              ) : null}
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <span className="rounded-full border border-border/70 bg-card/80 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
                   {result.jlptLevel}
                 </span>
               </div>
-              <p
-                lang="my"
-                className="mt-3 font-myanmar text-lg leading-8 text-foreground sm:text-xl"
-              >
-                {result.meaningBurmese}
-              </p>
-              {readings.length > 0 ? (
-                <p lang="ja" className="mt-2 font-serif text-lg leading-8 text-muted-foreground sm:text-xl">
-                  {readings.join(" ・ ")}
-                </p>
-              ) : null}
             </div>
 
-            <div className="space-y-3 px-4 py-5 sm:px-6">
-              <SectionLabel>{breakdownLabel}</SectionLabel>
-              <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
-                {result.radicals.map((radical, index) => (
-                  <div key={`${radical.symbol}-${index}`} className="flex items-center gap-2">
-                    {index > 0 ? (
-                      <span className="text-lg font-medium text-muted-foreground" aria-hidden>
-                        +
-                      </span>
-                    ) : null}
-                    <div
-                      className={[
-                        "flex min-w-[4.75rem] flex-col items-center rounded-xl border px-3 py-2.5",
-                        RADICAL_TONES[index % RADICAL_TONES.length],
-                      ].join(" ")}
-                    >
-                      <span lang="ja" className="font-serif text-2xl leading-none">
-                        {radical.symbol}
-                      </span>
-                      <span
-                        lang="my"
-                        className="mt-1.5 max-w-[6.5rem] text-center font-myanmar text-[12px] leading-5"
-                      >
-                        {radical.meaningBurmese}
-                      </span>
+            {showParts ? (
+              <div className="space-y-3 px-4 py-5 sm:px-6">
+                <SectionLabel>{breakdownLabel}</SectionLabel>
+                <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-start">
+                  {result.radicals.map((radical, index) => (
+                    <div key={`${radical.symbol}-${index}`} className="flex items-center gap-2">
+                      {index > 0 ? (
+                        <span className="text-lg font-medium text-muted-foreground" aria-hidden>
+                          +
+                        </span>
+                      ) : null}
+                      {extractKanjiWord(radical.symbol) ? (
+                        <button
+                          type="button"
+                          onClick={() => void generate(radical.symbol)}
+                          className={[
+                            "flex min-w-[4.75rem] flex-col items-center rounded-xl border px-3 py-2.5",
+                            RADICAL_TONES[index % RADICAL_TONES.length],
+                          ].join(" ")}
+                        >
+                          <span lang="ja" className="font-serif text-2xl leading-none">
+                            {radical.symbol}
+                          </span>
+                          <span
+                            lang="my"
+                            className="mt-1.5 max-w-[6.5rem] text-center font-myanmar text-[12px] leading-5"
+                          >
+                            {radical.meaningBurmese}
+                          </span>
+                        </button>
+                      ) : (
+                        <div
+                          className={[
+                            "flex min-w-[4.75rem] flex-col items-center rounded-xl border px-3 py-2.5",
+                            RADICAL_TONES[index % RADICAL_TONES.length],
+                          ].join(" ")}
+                        >
+                          <span lang="ja" className="font-serif text-2xl leading-none">
+                            {radical.symbol}
+                          </span>
+                          <span
+                            lang="my"
+                            className="mt-1.5 max-w-[6.5rem] text-center font-myanmar text-[12px] leading-5"
+                          >
+                            {radical.meaningBurmese}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            ) : null}
 
             <div className="border-t border-border/40 px-4 py-5 sm:px-6 dark:border-white/[0.06]">
               <div className="rounded-xl border border-primary/20 bg-primary/10 px-4 py-4 dark:border-primary/25 dark:bg-primary/10">

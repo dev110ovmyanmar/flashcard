@@ -12,10 +12,8 @@ import type { KanjiMnemonicResponse } from "@/src/constants/kanjiMnemonicPrompt"
 const sample: KanjiMnemonicResponse = {
   kanji: "働",
   jlptLevel: "N4",
+  reading: "はたらく",
   meaningBurmese: "အလုပ်လုပ်သည်",
-  kunyomi: ["はたらく"],
-  onyomi: ["どう"],
-  compounds: [{ word: "働く", reading: "はたらく", meaningBurmese: "အလုပ်လုပ်သည်" }],
   radicals: [
     { symbol: "亻", meaningBurmese: "လူ" },
     { symbol: "動", meaningBurmese: "လှုပ်ရှားသည်" },
@@ -66,10 +64,8 @@ test("saved compound words can be reopened by the same word", () => {
     ...sample,
     kanji: "住所",
     jlptLevel: "N5",
+    reading: "じゅうしょ",
     meaningBurmese: "နေရပ်လိပ်စာ",
-    kunyomi: ["じゅうしょ"],
-    onyomi: [],
-    compounds: [{ word: "住所", reading: "じゅうしょ", meaningBurmese: "နေရပ်လိပ်စာ" }],
     radicals: [
       { symbol: "住", meaningBurmese: "နေထိုင်" },
       { symbol: "所", meaningBurmese: "နေရာ" },

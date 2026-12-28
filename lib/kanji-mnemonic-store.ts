@@ -3,19 +3,18 @@
  * Survives reloads so a generated card can be reopened without another Gemini call.
  */
 
-import type {
-  KanjiCompound,
-  KanjiMnemonicResponse,
-  KanjiRadical,
-} from "@/src/constants/kanjiMnemonicPrompt";
+import type { KanjiMnemonicResponse, KanjiRadical } from "@/src/constants/kanjiMnemonicPrompt";
 import { extractKanjiWord } from "@/lib/kanji-char";
 
-export const KANJI_MNEMONIC_STORAGE_KEY = "sumi.kanji-mnemonic.v5";
+export const KANJI_MNEMONIC_STORAGE_KEY = "sumi.kanji-mnemonic.v8";
 const LEGACY_STORAGE_KEYS = [
   "sumi.kanji-mnemonic.v1",
   "sumi.kanji-mnemonic.v2",
   "sumi.kanji-mnemonic.v3",
   "sumi.kanji-mnemonic.v4",
+  "sumi.kanji-mnemonic.v5",
+  "sumi.kanji-mnemonic.v6",
+  "sumi.kanji-mnemonic.v7",
 ] as const;
 const MAX_ITEMS = 40;
 const EMPTY_LIST: KanjiMnemonicResponse[] = [];
@@ -43,39 +42,13 @@ function asRadical(value: unknown): KanjiRadical | null {
   return { symbol, meaningBurmese };
 }
 
-function asReadingList(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const readings = value
-    .filter((item): item is string => typeof item === "string")
-    .map((item) => item.trim())
-    .filter(Boolean);
-  return readings;
-}
-
-function asCompound(value: unknown): KanjiCompound | null {
-  if (!isRecord(value)) return null;
-  if (typeof value.word !== "string" || typeof value.reading !== "string") return null;
-  if (typeof value.meaningBurmese !== "string") return null;
-  const word = value.word.trim();
-  const reading = value.reading.trim();
-  const meaningBurmese = value.meaningBurmese.trim();
-  if (!word || !reading || !meaningBurmese) return null;
-  return { word, reading, meaningBurmese };
-}
-
 export function isKanjiMnemonicResponse(value: unknown): value is KanjiMnemonicResponse {
   if (!isRecord(value)) return false;
   if (typeof value.kanji !== "string" || !extractKanjiWord(value.kanji)) return false;
   if (typeof value.jlptLevel !== "string") return false;
+  if (typeof value.reading !== "string" || !value.reading.trim()) return false;
   if (typeof value.meaningBurmese !== "string" || !value.meaningBurmese.trim()) return false;
   if (typeof value.noteBurmese !== "string" || !value.noteBurmese.trim()) return false;
-  const kunyomi = asReadingList(value.kunyomi);
-  const onyomi = asReadingList(value.onyomi);
-  if (!kunyomi || !onyomi) return false;
-  if (kunyomi.length === 0 && onyomi.length === 0) return false;
-  if (!Array.isArray(value.compounds) || !value.compounds.every((item) => asCompound(item) !== null)) {
-    return false;
-  }
   if (!Array.isArray(value.radicals) || value.radicals.length === 0) return false;
   return value.radicals.every((item) => asRadical(item) !== null);
 }
@@ -84,10 +57,8 @@ function toPayload(value: KanjiMnemonicResponse): KanjiMnemonicResponse {
   return {
     kanji: value.kanji,
     jlptLevel: value.jlptLevel,
+    reading: value.reading,
     meaningBurmese: value.meaningBurmese,
-    kunyomi: value.kunyomi.map((item) => item.trim()).filter(Boolean),
-    onyomi: value.onyomi.map((item) => item.trim()).filter(Boolean),
-    compounds: value.compounds.map((item) => asCompound(item)!),
     radicals: value.radicals.map((item) => asRadical(item)!),
     noteBurmese: value.noteBurmese,
   };

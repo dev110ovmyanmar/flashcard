@@ -1,3 +1,4 @@
+import { kanjiFlashcardReading } from "@/lib/kanji-to-flashcard";
 import type { Card, Deck, DeckSource, Grade, PersistedState, ScanMode } from "@/lib/types";
 
 export const STORAGE_KEY = "sumi.decks.v1";
@@ -14,7 +15,8 @@ function asSource(value: unknown): DeckSource {
     value === "scan" ||
     value === "manual" ||
     value === "jlpt" ||
-    value === "script"
+    value === "script" ||
+    value === "kanji"
   ) {
     return value;
   }
@@ -55,14 +57,28 @@ function sanitizeDeck(value: unknown): Deck | null {
   if (typeof value.id !== "string" || typeof value.name !== "string" || !Array.isArray(value.cards)) {
     return null;
   }
+  const source = asSource(value.source);
   return {
     id: value.id,
     name: value.name,
     createdAt: typeof value.createdAt === "number" ? value.createdAt : Date.now(),
     updatedAt: typeof value.updatedAt === "number" ? value.updatedAt : Date.now(),
-    source: asSource(value.source),
+    source,
     scanMode: asScanMode(value.scanMode),
-    cards: value.cards.map(sanitizeCard).filter((card): card is Card => card !== null),
+    cards: value.cards
+      .map(sanitizeCard)
+      .filter((card): card is Card => card !== null)
+      .map((card) =>
+        source === "kanji"
+          ? {
+              ...card,
+              meaning: card.meaning.split(/\r?\n/)[0]?.trim() ?? "",
+              reading:
+                kanjiFlashcardReading(card.kanji, card.reading.includes("・") ? "" : card.reading) ||
+                card.reading,
+            }
+          : card,
+      ),
   };
 }
 

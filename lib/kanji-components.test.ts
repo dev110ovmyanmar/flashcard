@@ -9,18 +9,37 @@ describe("getKanjiComponents", () => {
     assert.deepEqual(getKanjiComponents("割"), ["害", "刂"]);
     assert.deepEqual(getKanjiComponents("増"), ["土", "曽"]);
     assert.deepEqual(getKanjiComponents("優"), ["亻", "憂"]);
-    assert.deepEqual(getKanjiComponents("語"), ["訁", "吾"]);
+    assert.deepEqual(getKanjiComponents("語"), ["言", "五", "口"]);
     assert.deepEqual(getKanjiComponents("休"), ["亻", "木"]);
     assert.deepEqual(getKanjiComponents("新"), ["立", "木", "斤"]);
     assert.deepEqual(getKanjiComponents("習"), ["羽", "白"]);
     assert.deepEqual(getKanjiComponents("空"), ["穴", "工"]);
     assert.deepEqual(getKanjiComponents("理"), ["王", "里"]);
     assert.deepEqual(getKanjiComponents("答"), ["竹", "合"]);
-    assert.deepEqual(getKanjiComponents("学"), ["⺍", "冖", "子"]);
+    assert.deepEqual(getKanjiComponents("学"), ["⺍", "子"]);
     assert.deepEqual(getKanjiComponents("曜"), ["日", "羽", "隹"]);
-    assert.deepEqual(getKanjiComponents("北"), ["丬", "匕"]);
+    assert.deepEqual(getKanjiComponents("北"), ["北"]);
     assert.deepEqual(getKanjiComponents("日"), ["日"]);
     assert.deepEqual(getKanjiComponents("楽"), ["冫", "白", "木"]);
+  });
+
+  it("uses N5 notebook parts a learner can actually see", () => {
+    assert.deepEqual(getKanjiComponents("男"), ["田", "力"]);
+    assert.deepEqual(getKanjiComponents("先"), ["土", "儿"]);
+    assert.deepEqual(getKanjiComponents("足"), ["口", "止"]);
+    assert.deepEqual(getKanjiComponents("電"), ["雨", "田"]);
+    assert.deepEqual(getKanjiComponents("出"), ["山", "山"]);
+    assert.deepEqual(getKanjiComponents("話"), ["言", "舌"]);
+    assert.deepEqual(getKanjiComponents("飲"), ["食", "欠"]);
+    assert.deepEqual(getKanjiComponents("会"), ["人", "云"]);
+    assert.deepEqual(getKanjiComponents("田"), ["田"]);
+    assert.deepEqual(getKanjiComponents("上"), ["上"]);
+    assert.deepEqual(getKanjiComponents("午"), ["牛"]);
+    assert.deepEqual(getKanjiComponents("貝"), ["目", "八"]);
+    assert.deepEqual(getKanjiComponents("国"), ["囗", "王"]);
+    assert.deepEqual(getKanjiComponents("読"), ["言", "売"]);
+    assert.deepEqual(getKanjiComponents("千"), ["千"]);
+    assert.deepEqual(getKanjiComponents("目"), ["目"]);
   });
 });
 
